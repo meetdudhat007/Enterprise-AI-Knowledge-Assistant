@@ -1,5 +1,6 @@
 """Multi-layer validation for uploaded PDF and TXT documents."""
 
+import asyncio
 import hashlib
 import re
 from dataclasses import dataclass
@@ -130,7 +131,8 @@ async def validate_upload(
             )
 
     try:
-        extract_text_from_bytes(
+        await asyncio.to_thread(
+            extract_text_from_bytes,
             data=data,
             file_extension=extension,
             max_pdf_pages=settings.max_pdf_pages,

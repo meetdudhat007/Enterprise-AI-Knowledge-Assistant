@@ -246,11 +246,12 @@ def delete_owned_document(
         )
     ) or 0
 
+    staged_key: str | None = None
     try:
         db.delete(doc)
         db.flush()
         if other_refs == 0:
-            storage.delete(storage_key)
+            staged_key = storage.stage_delete(storage_key)
         db.commit()
     except StorageDeletionError as exc:
         db.rollback()
@@ -261,7 +262,28 @@ def delete_owned_document(
         ) from exc
     except Exception:
         db.rollback()
+        if staged_key is not None:
+            try:
+                storage.restore_staged_delete(staged_key, storage_key)
+            except StorageDeletionError:
+                logger.exception(
+                    "Failed to restore staged file for document %s after DB commit failure",
+                    document_id,
+                )
         raise
+
+    if staged_key is not None:
+        try:
+            storage.commit_staged_delete(staged_key)
+        except StorageDeletionError as exc:
+            logger.error(
+                "DB record deleted for document %s, but final physical file cleanup failed",
+                document_id,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to finalize deletion of stored document file; manual cleanup may be required.",
+            ) from exc
 
     logger.info(
         "Deleted document %s for user %s in organization %s",

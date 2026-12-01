@@ -1,6 +1,8 @@
 """Tests for Phase 4 configuration bounds, upload validation, and local storage."""
 
+import asyncio
 import io
+import threading
 import uuid
 from pathlib import Path
 from unittest.mock import patch
@@ -139,3 +141,88 @@ async def test_upload_validation_rejects_invalid_files(tmp_path: Path) -> None:
             cfg,
         )
     assert exc6.value.status_code == 413
+
+
+def test_local_storage_staged_delete_restore_and_commit(tmp_path: Path) -> None:
+    """Staged deletion can restore on rollback, commit unlink on success, and fail safely."""
+    storage = LocalFileStorageService(tmp_path)
+    key = build_storage_key(uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), "txt")
+    storage.save(key, b"reversible content")
+
+    staged_key = storage.stage_delete(key)
+    assert staged_key is not None
+    assert storage.exists(key) is False
+    assert storage.exists(staged_key) is True
+
+    # Rollback compensation restores the original file atomically.
+    storage.restore_staged_delete(staged_key, key)
+    assert storage.exists(key) is True
+    assert storage.exists(staged_key) is False
+    with storage.open(key) as handle:
+        assert handle.read() == b"reversible content"
+
+    # Re-stage and commit finalizes removal cleanly.
+    staged_key_2 = storage.stage_delete(key)
+    assert staged_key_2 is not None
+    storage.commit_staged_delete(staged_key_2)
+    assert storage.exists(key) is False
+    assert storage.exists(staged_key_2) is False
+    assert list(tmp_path.rglob("*.deleting-*")) == []
+
+    # OS error during stage_delete preserves original file and raises StorageDeletionError.
+    key_err = build_storage_key(uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), "txt")
+    storage.save(key_err, b"keep intact")
+    with patch("app.services.storage_service.os.replace", side_effect=OSError("locked")):
+        with pytest.raises(StorageDeletionError):
+            storage.stage_delete(key_err)
+    assert storage.exists(key_err) is True
+
+
+@pytest.mark.anyio
+async def test_validate_upload_offloads_extraction_to_worker_thread(
+    tmp_path: Path,
+) -> None:
+    """Upload validation offloads CPU-bound extraction off the event loop and runs once."""
+    from app.services import file_validation_service
+    from app.services.text_extraction_service import extract_text_from_bytes
+
+    cfg = _test_settings(tmp_path)
+    event_loop_thread_id = threading.get_ident()
+    observed_thread_ids: list[int] = []
+
+    def _tracked_extract(*args, **kwargs):
+        observed_thread_ids.append(threading.get_ident())
+        return extract_text_from_bytes(*args, **kwargs)
+
+    with patch.object(
+        file_validation_service,
+        "extract_text_from_bytes",
+        side_effect=_tracked_extract,
+    ):
+        validated = await validate_upload(
+            _make_upload("async_note.txt", b"Non-blocking extraction check.", "text/plain"),
+            cfg,
+        )
+
+    assert len(observed_thread_ids) == 1
+    assert observed_thread_ids[0] != event_loop_thread_id
+    assert validated.original_filename == "async_note.txt"
+
+    # Error handling remains intact across thread boundaries.
+    observed_thread_ids.clear()
+    with patch.object(
+        file_validation_service,
+        "extract_text_from_bytes",
+        side_effect=_tracked_extract,
+    ):
+        with pytest.raises(HTTPException) as exc:
+            await validate_upload(
+                _make_upload("bad.pdf", b"%PDF-1.7\nnot-a-valid-pdf", "application/pdf"),
+                cfg,
+            )
+    assert exc.value.status_code == 400
+    assert len(observed_thread_ids) == 1
+    assert observed_thread_ids[0] != event_loop_thread_id
+
+    # Keep asyncio loop responsiveness verified trivially alongside threaded offload.
+    await asyncio.sleep(0)

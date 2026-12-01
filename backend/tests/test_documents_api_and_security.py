@@ -8,6 +8,7 @@ from unittest.mock import patch
 import pymupdf
 from fastapi.testclient import TestClient
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.api.documents import get_document_storage_dep, get_embedding_service_dep
@@ -215,13 +216,14 @@ def test_document_lifecycle_upload_txt_pdf_download_duplicate_and_delete(
 
             # Verify storage deletion error rolls back safely instead of lying
             with patch.object(
-                storage, "delete", side_effect=StorageDeletionError("disk busy")
+                storage, "stage_delete", side_effect=StorageDeletionError("disk busy")
             ):
                 fail_del = user_client.delete(
                     f"/api/documents/{pdf_id}",
                     headers={"X-CSRF-Token": csrf},
                 )
                 assert fail_del.status_code == 500
+            assert storage.exists(stored_key) is True
             assert (
                 db_session.scalars(
                     select(Document).where(Document.id == uuid.UUID(pdf_id))
@@ -560,3 +562,188 @@ def test_end_to_end_real_pdf_ingestion_with_real_embedding_model(
     finally:
         app.dependency_overrides.pop(get_document_storage_dep, None)
         app.dependency_overrides.pop(get_embedding_service_dep, None)
+
+
+def test_delete_document_consistency_rollback_and_shared_ref_safety(
+    client: TestClient, db_session: Session, tmp_path: Path
+) -> None:
+    """Verify staged delete rollback on DB commit failure, post-commit storage errors, and shared-file safety."""
+    storage = LocalFileStorageService(tmp_path)
+    embedder = _FakeEmbeddingService()
+    app.dependency_overrides[get_document_storage_dep] = lambda: storage
+    app.dependency_overrides[get_embedding_service_dep] = lambda: embedder
+
+    try:
+        user_client, csrf, org_id, user_id = _register_and_get_csrf(
+            client.app, "del-consistency@example.com", "Delete Consistency Org"
+        )
+        other_client, other_csrf, _, _ = _register_and_get_csrf(
+            client.app, "del-other@example.com", "Other Tenant Org"
+        )
+        try:
+            content = b"Primary owner document content preserved across rollback."
+            up = user_client.post(
+                "/api/documents",
+                files={"file": ("consistency.txt", content, "text/plain")},
+                headers={"X-CSRF-Token": csrf},
+            )
+            assert up.status_code == 201
+            doc_id = uuid.UUID(up.json()["document"]["id"])
+
+            other_content = b"Another document file that must never be deleted."
+            other_up = other_client.post(
+                "/api/documents",
+                files={"file": ("other.txt", other_content, "text/plain")},
+                headers={"X-CSRF-Token": other_csrf},
+            )
+            assert other_up.status_code == 201
+            other_doc_id = uuid.UUID(other_up.json()["document"]["id"])
+
+            doc_row = db_session.scalars(
+                select(Document).where(Document.id == doc_id)
+            ).one()
+            stored_key = doc_row.storage_key
+            other_doc_row = db_session.scalars(
+                select(Document).where(Document.id == other_doc_id)
+            ).one()
+            other_key = other_doc_row.storage_key
+            assert storage.exists(stored_key) is True
+            assert storage.exists(other_key) is True
+            assert len(
+                db_session.scalars(
+                    select(DocumentChunk).where(DocumentChunk.document_id == doc_id)
+                ).all()
+            ) >= 1
+
+            # 1. Database commit failure after stage_delete restores both DB record and physical file.
+            non_raising_client = TestClient(
+                client.app,
+                cookies=user_client.cookies,
+                raise_server_exceptions=False,
+            )
+            try:
+                with patch.object(
+                    Session,
+                    "commit",
+                    side_effect=SQLAlchemyError("simulated commit failure"),
+                ):
+                    commit_fail = non_raising_client.delete(
+                        f"/api/documents/{doc_id}",
+                        headers={"X-CSRF-Token": csrf},
+                    )
+                assert commit_fail.status_code == 500
+            finally:
+                non_raising_client.close()
+
+            db_session.expire_all()
+            restored_doc = db_session.scalars(
+                select(Document).where(Document.id == doc_id)
+            ).first()
+            assert restored_doc is not None
+            assert storage.exists(stored_key) is True
+            assert list(tmp_path.rglob("*.deleting-*")) == []
+            assert user_client.get(f"/api/documents/{doc_id}/download").content == content
+
+            # 2. Post-commit physical unlink failure must NOT return 200 OK, and other files stay untouched.
+            with patch.object(
+                storage, "delete", side_effect=StorageDeletionError("unlink failed")
+            ):
+                post_commit_fail = user_client.delete(
+                    f"/api/documents/{doc_id}",
+                    headers={"X-CSRF-Token": csrf},
+                )
+            assert post_commit_fail.status_code == 500
+            assert storage.exists(stored_key) is False
+            staged_remnants = list(tmp_path.rglob(f"*{doc_id}*.deleting-*"))
+            assert len(staged_remnants) == 1
+            assert storage.exists(other_key) is True
+
+            # 3. Upload a second doc and delete it cleanly; unrelated tenant's file stays intact.
+            up2 = user_client.post(
+                "/api/documents",
+                files={"file": ("second.txt", b"Second document to delete cleanly.", "text/plain")},
+                headers={"X-CSRF-Token": csrf},
+            )
+            assert up2.status_code == 201
+            doc2_id = uuid.UUID(up2.json()["document"]["id"])
+            doc2_key = db_session.scalars(
+                select(Document.storage_key).where(Document.id == doc2_id)
+            ).one()
+            assert storage.exists(doc2_key) is True
+
+            ok_del = user_client.delete(
+                f"/api/documents/{doc2_id}",
+                headers={"X-CSRF-Token": csrf},
+            )
+            assert ok_del.status_code == 200
+            assert storage.exists(doc2_key) is False
+            assert list(tmp_path.rglob(f"*{doc2_id}*.deleting-*")) == []
+
+            # Unrelated document and its physical file remain untouched throughout.
+            assert storage.exists(other_key) is True
+            assert (
+                other_client.get(f"/api/documents/{other_doc_id}/download").content
+                == other_content
+            )
+        finally:
+            user_client.close()
+            other_client.close()
+    finally:
+        app.dependency_overrides.pop(get_document_storage_dep, None)
+        app.dependency_overrides.pop(get_embedding_service_dep, None)
+
+
+def test_delete_owned_document_skips_storage_when_other_references_exist(
+    tmp_path: Path,
+) -> None:
+    """When another DB document references the same storage key, physical deletion is skipped."""
+    from unittest.mock import MagicMock
+
+    from app.services.document_service import delete_owned_document
+    from app.services.storage_service import build_storage_key
+
+    storage = LocalFileStorageService(tmp_path)
+    org_id = uuid.uuid4()
+    user_id = uuid.uuid4()
+    doc_id = uuid.uuid4()
+    shared_key = build_storage_key(org_id, user_id, doc_id, "txt")
+    storage.save(shared_key, b"shared physical content")
+
+    membership = MagicMock(spec=Membership)
+    membership.user_id = user_id
+    membership.organization_id = org_id
+
+    doc = Document(
+        id=doc_id,
+        organization_id=org_id,
+        owner_id=user_id,
+        original_filename="shared.txt",
+        storage_key=shared_key,
+        file_extension="txt",
+        mime_type="text/plain",
+        file_size_bytes=23,
+        file_hash="b" * 64,
+        processing_status=DocumentStatus.COMPLETED.value,
+    )
+    mock_db = MagicMock(spec=Session)
+    mock_db.scalar.return_value = 1
+
+    with (
+        patch("app.services.document_service.get_owned_document", return_value=doc),
+        patch.object(storage, "stage_delete", wraps=storage.stage_delete) as stage_spy,
+        patch.object(storage, "delete", wraps=storage.delete) as delete_spy,
+    ):
+        delete_owned_document(
+            db=mock_db,
+            settings=get_settings(),
+            membership=membership,
+            document_id=doc_id,
+            storage_service=storage,
+        )
+
+    mock_db.delete.assert_called_once_with(doc)
+    mock_db.flush.assert_called_once()
+    mock_db.commit.assert_called_once()
+    stage_spy.assert_not_called()
+    delete_spy.assert_not_called()
+    assert storage.exists(shared_key) is True

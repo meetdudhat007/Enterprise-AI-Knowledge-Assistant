@@ -34,6 +34,18 @@ class FileStorageService(ABC):
     def exists(self, storage_key: str) -> bool:
         """Return True if a file exists at storage_key."""
 
+    def stage_delete(self, storage_key: str) -> str | None:
+        """Prepare a reversible deletion and return a staging token, if any."""
+        return storage_key if self.exists(storage_key) else None
+
+    def restore_staged_delete(self, staged_key: str, target_key: str) -> None:
+        """Restore a file from a staged deletion back to target_key."""
+        return
+
+    def commit_staged_delete(self, staged_key: str) -> None:
+        """Finalize a staged deletion after database commit."""
+        self.delete(staged_key)
+
 
 def build_storage_key(
     organization_id: uuid.UUID,
@@ -102,3 +114,33 @@ class LocalFileStorageService(FileStorageService):
     def exists(self, storage_key: str) -> bool:
         target = self._resolve_safe_path(storage_key)
         return target.is_file()
+
+    def stage_delete(self, storage_key: str) -> str | None:
+        target = self._resolve_safe_path(storage_key)
+        if not target.exists():
+            return None
+        staged_key = f"{storage_key}.deleting-{uuid.uuid4().hex}"
+        staged_path = self._resolve_safe_path(staged_key)
+        try:
+            os.replace(target, staged_path)
+        except OSError as exc:
+            raise StorageDeletionError(
+                "Physical file deletion failed; manual cleanup may be required."
+            ) from exc
+        return staged_key
+
+    def restore_staged_delete(self, staged_key: str, target_key: str) -> None:
+        staged_path = self._resolve_safe_path(staged_key)
+        if not staged_path.exists():
+            return
+        target_path = self._resolve_safe_path(target_key)
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.replace(staged_path, target_path)
+        except OSError as exc:
+            raise StorageDeletionError(
+                "Failed to restore staged document file after rollback."
+            ) from exc
+
+    def commit_staged_delete(self, staged_key: str) -> None:
+        self.delete(staged_key)
