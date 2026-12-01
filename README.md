@@ -208,11 +208,12 @@ npm.cmd run build
 
 ## 5. Run Backend Tests (Isolated Test Database)
 
-Integration tests run against an isolated PostgreSQL test database (`TEST_DATABASE_URL`, never the development database):
+Integration tests run against an isolated PostgreSQL `_test` database (never the development database) and require explicit opt-in via `TEST_DATABASE_ALLOW_TRUNCATE=true`. Execution is blocked if `APP_ENV=production`, if the test database name matches the development database name, or if the database name does not end with `_test`.
 
 ```powershell
 docker compose exec -T postgres psql -U eaka_user -d enterprise_ai_knowledge -c "CREATE DATABASE enterprise_ai_knowledge_test;"
 $env:TEST_DATABASE_URL = "postgresql+psycopg://eaka_user:eaka_local_dev_password@127.0.0.1:5432/enterprise_ai_knowledge_test"
+$env:TEST_DATABASE_ALLOW_TRUNCATE = "true"
 cd backend
 .\.venv\Scripts\python.exe -m pytest -v
 ```

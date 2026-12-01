@@ -9,38 +9,22 @@ from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
-from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import get_settings
 from app.database.connection import get_db
 from app.main import app
-
-
-def _resolve_test_database_url() -> str:
-    """Resolve isolated test database URL and guarantee it is never the dev database."""
-    settings = get_settings()
-    dev_url = make_url(settings.sqlalchemy_database_url)
-
-    explicit_test_url = os.environ.get("TEST_DATABASE_URL")
-    if explicit_test_url:
-        test_url = make_url(explicit_test_url)
-    else:
-        test_db_name = f"{dev_url.database}_test"
-        test_url = dev_url.set(database=test_db_name)
-
-    if test_url.database == dev_url.database and test_url.host == dev_url.host:
-        raise RuntimeError(
-            "Safety abort: TEST_DATABASE_URL points to the development database."
-        )
-
-    return test_url.render_as_string(hide_password=False)
+from tests.db_safety import (
+    ensure_truncate_allowed,
+    resolve_and_validate_test_database_url,
+)
 
 
 @pytest.fixture(scope="session")
 def test_engine():
-    """Run Alembic migrations once on the isolated test database and yield engine."""
-    test_url = _resolve_test_database_url()
+    """Validate test DB safety, run Alembic migrations on isolated DB, and yield engine."""
+    settings = get_settings()
+    test_url = resolve_and_validate_test_database_url(settings=settings)
     backend_dir = Path(__file__).resolve().parents[1]
 
     alembic_cfg = Config(str(backend_dir / "alembic.ini"))
@@ -67,6 +51,12 @@ def test_engine():
 @pytest.fixture()
 def db_session(test_engine) -> Generator[Session, None, None]:
     """Provide a clean test database session with truncated tables per test."""
+    settings = get_settings()
+    ensure_truncate_allowed(
+        target_db_name=test_engine.url.database,
+        settings=settings,
+    )
+
     TestingSessionLocal = sessionmaker(
         autocommit=False, autoflush=False, bind=test_engine, future=True
     )

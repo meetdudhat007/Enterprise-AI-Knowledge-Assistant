@@ -80,3 +80,7 @@ cd backend
 .\.venv\Scripts\python.exe -m alembic upgrade head   # Apply migrations
 .\.venv\Scripts\python.exe -m alembic current        # Inspect active revision
 ```
+
+## Isolated Integration Test Database
+
+Pytest integration fixtures ([`backend/tests/conftest.py`](../backend/tests/conftest.py) and [`backend/tests/db_safety.py`](../backend/tests/db_safety.py)) run Alembic migrations and table truncation exclusively against an isolated `_test` database, and refuse execution if `APP_ENV=production`, if the test database name matches the development database (regardless of host/port), if the name lacks the `_test` suffix, or if `TEST_DATABASE_ALLOW_TRUNCATE=true` is not explicitly set.
