@@ -16,6 +16,8 @@ settings = get_settings()
 engine = create_engine(
     settings.sqlalchemy_database_url,
     pool_pre_ping=True,
+    pool_size=5,
+    max_overflow=10,
     future=True,
 )
 

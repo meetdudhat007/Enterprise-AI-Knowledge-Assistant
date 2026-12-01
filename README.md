@@ -1,6 +1,12 @@
 # Enterprise AI Knowledge Assistant
 
-A multi-user enterprise AI Knowledge Assistant built as a **modular monolith**. Employees will eventually be able to belong to an organization, upload private PDF/TXT documents, process them into chunks and embeddings, and ask natural-language questions with cited, organization-isolated answers.
+A multi-user enterprise AI Knowledge Assistant built as a **modular monolith**.
+
+## Problem Statement
+
+Organizations store critical knowledge across scattered internal PDF and text documents, making it slow for employees to find accurate answers. At the same time, enterprise teams require strict organization-level isolation and private-by-default document access—meaning unauthorized document chunks must never leak across workspaces or into LLM prompts.
+
+This project will allow employees to belong to an organization, upload private PDF/TXT documents, process them into chunks and embeddings, and ask natural-language questions with cited, organization-isolated answers.
 
 ## Current Development Phase
 
@@ -9,7 +15,7 @@ A multi-user enterprise AI Knowledge Assistant built as a **modular monolith**. 
 This repository currently contains the foundational infrastructure only:
 - Modular monolith directory structure (`backend/`, `frontend/`, `infrastructure/`, `docs/`).
 - Containerized PostgreSQL 16 with `pgvector` enabled via Docker Compose.
-- Minimal FastAPI backend with Pydantic configuration, SQLAlchemy engine/session setup, Alembic migration scaffolding, CORS, logging, and health endpoints.
+- Minimal FastAPI backend with Pydantic configuration, SQLAlchemy 2.x engine/session setup, Alembic migration scaffolding, CORS, logging, and health endpoints.
 - Minimal React + TypeScript + Vite frontend displaying live backend and database connectivity status.
 
 ---
@@ -152,9 +158,8 @@ Create a virtual environment, install dependencies, and start Uvicorn:
 ```powershell
 cd backend
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -e ".[dev]"
-uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
 Backend URLs:
@@ -179,17 +184,16 @@ Frontend URL:
 
 ---
 
-## 5. Run Tests
+## 5. Run Tests & Build Frontend
 
 ### Backend tests (Pytest)
 
 ```powershell
 cd backend
-.\.venv\Scripts\Activate.ps1
-pytest
+.\.venv\Scripts\python.exe -m pytest -v
 ```
 
-### Frontend type-check and build
+### Frontend type-check and production build
 
 ```powershell
 cd frontend
@@ -238,3 +242,10 @@ Expected response:
 - No database tables or Alembic migration revisions yet.
 - No PDF/TXT document upload, text extraction, chunking, or embedding generation.
 - No LLM integration, RAG pipeline, or AI chat interface.
+
+## Upcoming Development Phases
+
+1. **Database Schema & Migrations**: Organizations, users, documents, chunks (`vector` column), conversations, and messages via Alembic.
+2. **Authentication & RBAC**: Registration, login, and strict organization/owner isolation.
+3. **Document Ingestion**: PDF/TXT upload, text extraction, chunking, and embeddings.
+4. **RAG & AI Chat**: Retrieval-augmented generation with citations, page references, and private conversation history.
