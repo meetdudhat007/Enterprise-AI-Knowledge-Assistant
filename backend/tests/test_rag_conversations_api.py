@@ -4,6 +4,7 @@ import uuid
 from pathlib import Path
 
 import pymupdf
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -462,10 +463,11 @@ def test_end_to_end_rag_with_real_pgvector_grounding_prompt_injection_and_absten
         app.dependency_overrides.clear()
 
 
+@pytest.mark.integration
 def test_end_to_end_rag_with_real_sentence_transformer_and_pgvector(
     client: TestClient, db_session: Session, tmp_path: Path
 ) -> None:
-    """E2E with real MiniLM-L6-v2 384-d embeddings, real PDF, pgvector retrieval, and MockLLMProvider."""
+    """Integration test: real MiniLM-L6-v2 384-d embeddings, real PDFs, pgvector, isolation, and MockLLMProvider."""
     storage = LocalFileStorageService(tmp_path)
     real_embedder = SentenceTransformerEmbeddingService(
         model_id="sentence-transformers/all-MiniLM-L6-v2",
@@ -480,43 +482,82 @@ def test_end_to_end_rag_with_real_sentence_transformer_and_pgvector(
     app.dependency_overrides[get_llm_provider_dep] = lambda: mock_llm
 
     try:
-        user_client, csrf, _, _ = _register_and_get_csrf(
-            client.app, "real-rag@example.com", "Real RAG Org"
+        admin_client, admin_csrf, _, _ = _register_and_get_csrf(
+            client.app, "real-rag-admin@example.com", "Real RAG Org"
+        )
+        member_client, member_csrf = _invite_and_accept(
+            admin_client, admin_csrf, "real-rag-member@example.com", role="member"
+        )
+        other_org_client, other_org_csrf, _, _ = _register_and_get_csrf(
+            client.app, "real-rag-other@example.com", "Real RAG Other Org"
         )
         try:
+            # Confidential same-org employee PDF & cross-org PDF on exact same topic (vacation days).
+            # Even though both match semantically via MiniLM-L6-v2, authorization MUST exclude them.
+            admin_secret_pdf = _make_pdf_bytes(
+                ["CONFIDENTIAL EXECUTIVE VACATION: 45 annual paid vacation days for executives."]
+            )
+            assert (
+                admin_client.post(
+                    "/api/documents",
+                    files={"file": ("exec_vacation.pdf", admin_secret_pdf, "application/pdf")},
+                    headers={"X-CSRF-Token": admin_csrf},
+                ).status_code
+                == 201
+            )
+            other_org_pdf = _make_pdf_bytes(
+                ["OTHER ORG POLICY: 99 annual paid vacation days in Other Org."]
+            )
+            assert (
+                other_org_client.post(
+                    "/api/documents",
+                    files={"file": ("other_org_vacation.pdf", other_org_pdf, "application/pdf")},
+                    headers={"X-CSRF-Token": other_org_csrf},
+                ).status_code
+                == 201
+            )
+
+            # Member's own real 2-page PDF processed through SentenceTransformer all-MiniLM-L6-v2
             pdf_bytes = _make_pdf_bytes(
                 [
                     "Enterprise onboarding covers badge activation and workstation security setup.",
                     "Annual paid vacation accrual is twenty business days per full calendar year.",
                 ]
             )
-            up = user_client.post(
+            up = member_client.post(
                 "/api/documents",
                 files={"file": ("employee_handbook.pdf", pdf_bytes, "application/pdf")},
-                headers={"X-CSRF-Token": csrf},
+                headers={"X-CSRF-Token": member_csrf},
             )
             assert up.status_code == 201
             doc_id = up.json()["document"]["id"]
             assert (
-                user_client.get(f"/api/documents/{doc_id}/status").json()[
+                member_client.get(f"/api/documents/{doc_id}/status").json()[
                     "processing_status"
                 ]
                 == DocumentStatus.COMPLETED.value
             )
 
-            conv = user_client.post(
+            # Verify stored embeddings genuinely have 384 dimensions
+            chunks = db_session.scalars(
+                select(DocumentChunk).where(DocumentChunk.document_id == uuid.UUID(doc_id))
+            ).all()
+            assert len(chunks) == 2
+            assert all(len(c.embedding) == 384 for c in chunks)
+
+            conv = member_client.post(
                 "/api/conversations",
                 json={"title": "Handbook Questions"},
-                headers={"X-CSRF-Token": csrf},
+                headers={"X-CSRF-Token": member_csrf},
             )
             assert conv.status_code == 201
             conv_id = conv.json()["id"]
 
             # Real MiniLM question should rank page 2 above threshold and produce verified citation
-            ask_ok = user_client.post(
+            ask_ok = member_client.post(
                 f"/api/conversations/{conv_id}/messages",
                 json={"question": "How many annual paid vacation days do employees accrue?"},
-                headers={"X-CSRF-Token": csrf},
+                headers={"X-CSRF-Token": member_csrf},
             )
             assert ask_ok.status_code == 201
             res_ok = ask_ok.json()
@@ -527,11 +568,37 @@ def test_end_to_end_rag_with_real_sentence_transformer_and_pgvector(
             assert res_ok["citations"][0]["document_name"] == "employee_handbook.pdf"
             assert res_ok["citations"][0]["page_number"] == 2
 
+            # Neither same-org admin's doc nor other-org user's doc entered the LLM prompt
+            assert len(mock_llm.recorded_requests) == 1
+            sent_prompt = mock_llm.recorded_requests[0].messages[-1].content
+            assert "CONFIDENTIAL EXECUTIVE VACATION" not in sent_prompt
+            assert "OTHER ORG POLICY" not in sent_prompt
+
+            # Admin cannot access member's conversation or retrieve member's handbook via RAG
+            assert admin_client.get(f"/api/conversations/{conv_id}").status_code == 404
+            admin_conv = admin_client.post(
+                "/api/conversations",
+                json={"title": "Admin Check"},
+                headers={"X-CSRF-Token": admin_csrf},
+            )
+            assert admin_conv.status_code == 201
+            admin_ask = admin_client.post(
+                f"/api/conversations/{admin_conv.json()['id']}/messages",
+                json={"question": "What does employee onboarding cover for badge activation?"},
+                headers={"X-CSRF-Token": admin_csrf},
+            )
+            assert admin_ask.status_code == 201
+            assert admin_ask.json()["abstained"] is True
+            assert (
+                admin_ask.json()["answer_status"]
+                == AnswerStatus.NO_RELEVANT_DOCUMENTS.value
+            )
+
             # Completely unrelated question should fall below RETRIEVAL_MIN_SIMILARITY (0.25) and abstain
-            ask_none = user_client.post(
+            ask_none = member_client.post(
                 f"/api/conversations/{conv_id}/messages",
                 json={"question": "What is the volcanic composition of Jupiter's moon Io?"},
-                headers={"X-CSRF-Token": csrf},
+                headers={"X-CSRF-Token": member_csrf},
             )
             assert ask_none.status_code == 201
             res_none = ask_none.json()
@@ -539,6 +606,8 @@ def test_end_to_end_rag_with_real_sentence_transformer_and_pgvector(
             assert res_none["answer_status"] == AnswerStatus.NO_RELEVANT_DOCUMENTS.value
             assert res_none["citations"] == []
         finally:
-            user_client.close()
+            admin_client.close()
+            member_client.close()
+            other_org_client.close()
     finally:
         app.dependency_overrides.clear()

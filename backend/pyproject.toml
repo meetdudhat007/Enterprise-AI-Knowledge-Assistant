@@ -39,4 +39,7 @@ include = ["app*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+markers = [
+    "integration: integration tests that load real ML embedding models against PostgreSQL pgvector",
+]
 

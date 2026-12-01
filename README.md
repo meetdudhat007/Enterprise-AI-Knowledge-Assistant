@@ -261,6 +261,18 @@ cd backend
 .\.venv\Scripts\python.exe -m pytest -v
 ```
 
+Run only the real-model `all-MiniLM-L6-v2` + `pgvector` RAG integration test:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -v -m integration
+```
+
+Run fast tests without the `@pytest.mark.integration` RAG model test:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -v -m "not integration"
+```
+
 ---
 
 ## Current Limitations & Upcoming Phases
