@@ -61,9 +61,29 @@ class Settings(BaseSettings):
     embedding_batch_size: int = Field(default=32, gt=0, le=512)
     processing_worker_limit: int = Field(default=2, gt=0, le=16)
 
+    # Phase 5: Semantic retrieval, context selection, RAG limits, and LLM provider
+    retrieval_top_k: int = Field(default=12, ge=1, le=50)
+    retrieval_min_similarity: float = Field(default=0.25, ge=0.0, le=1.0)
+    retrieval_max_context_chunks: int = Field(default=6, ge=1, le=20)
+    retrieval_max_chunks_per_document: int = Field(default=3, ge=1, le=10)
+    rag_max_context_chars: int = Field(default=6000, ge=500, le=50000)
+    rag_max_question_chars: int = Field(default=2000, ge=10, le=10000)
+    rag_max_history_messages: int = Field(default=10, ge=0, le=40)
+    rag_max_history_chars: int = Field(default=4000, ge=0, le=30000)
+    rag_duplicate_similarity_threshold: float = Field(default=0.90, ge=0.5, le=1.0)
+    llm_provider: Literal["openai_compatible", "mock"] = Field(
+        default="openai_compatible"
+    )
+    llm_api_key: str | None = Field(default=None)
+    llm_base_url: str = Field(default="https://api.openai.com/v1")
+    llm_model: str = Field(default="gpt-4o-mini")
+    llm_timeout_seconds: float = Field(default=30.0, gt=0.5, le=180.0)
+    llm_max_output_tokens: int = Field(default=800, ge=50, le=4096)
+    llm_temperature: float = Field(default=0.0, ge=0.0, le=1.0)
+
     @model_validator(mode="after")
     def validate_configuration(self) -> "Settings":
-        """Validate database credentials, CORS, cookies, chunking, and embedding settings."""
+        """Validate database credentials, CORS, cookies, chunking, embedding, and RAG settings."""
         if not self.database_url and not self.postgres_password:
             raise ValueError(
                 "Database configuration is incomplete: set either DATABASE_URL "
@@ -89,6 +109,25 @@ class Settings(BaseSettings):
         if self.embedding_dimension != 384 and self.embedding_model == "sentence-transformers/all-MiniLM-L6-v2":
             raise ValueError(
                 "EMBEDDING_DIMENSION must match 384 for sentence-transformers/all-MiniLM-L6-v2."
+            )
+        if self.retrieval_max_context_chunks > self.retrieval_top_k:
+            raise ValueError(
+                "RETRIEVAL_MAX_CONTEXT_CHUNKS cannot exceed RETRIEVAL_TOP_K."
+            )
+        if self.rag_max_context_chars < self.chunk_size:
+            raise ValueError(
+                "RAG_MAX_CONTEXT_CHARS must be at least CHUNK_SIZE."
+            )
+        if not self.llm_model.strip():
+            raise ValueError("LLM_MODEL must not be empty.")
+        if not self.llm_base_url.strip():
+            raise ValueError("LLM_BASE_URL must not be empty.")
+        if (
+            self.llm_provider == "mock"
+            and self.app_env.strip().lower() == "production"
+        ):
+            raise ValueError(
+                "LLM_PROVIDER=mock is not allowed when APP_ENV=production."
             )
         return self
 

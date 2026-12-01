@@ -96,6 +96,29 @@ Stores cleaned text chunks, page metadata, and 384-dimensional `pgvector` embedd
 - `created_at` (`TIMESTAMPTZ`, NOT NULL)
 - Constraints & Indexes: composite FK `fk_document_chunks_doc_org_owner` referencing `documents(id, organization_id, owner_id)` (`ON DELETE CASCADE`) guaranteeing chunk ownership cannot diverge from parent document, `uq_document_chunks_doc_index` on `(document_id, chunk_index)`, `ix_document_chunks_document_id`, `ix_document_chunks_org_owner`
 
+### 8. `conversations` (Phase 5)
+Stores private user conversations scoped strictly to one owner within one organization.
+- `id` (`UUID`, PK)
+- `organization_id` (`UUID`, FK -> `organizations.id`, `ON DELETE RESTRICT`, NOT NULL)
+- `owner_id` (`UUID`, FK -> `users.id`, `ON DELETE RESTRICT`, NOT NULL)
+- `title` (`VARCHAR(255)`, NOT NULL, check `length(btrim(title)) > 0`)
+- `created_at`, `updated_at` (`TIMESTAMPTZ`, NOT NULL)
+- Constraints & Indexes: `uq_conversations_id_org_owner` on `(id, organization_id, owner_id)`, `ix_conversations_org_owner_updated`
+
+### 9. `messages` (Phase 5)
+Stores private conversation turns (`user` and `assistant`) and backend-validated citations.
+- `id` (`UUID`, PK)
+- `conversation_id` (`UUID`, FK -> `conversations.id`, `ON DELETE CASCADE`, NOT NULL)
+- `organization_id` (`UUID`, FK -> `organizations.id`, `ON DELETE RESTRICT`, NOT NULL)
+- `owner_id` (`UUID`, FK -> `users.id`, `ON DELETE RESTRICT`, NOT NULL)
+- `role` (`VARCHAR(16)`, NOT NULL, check `IN ('user', 'assistant')`)
+- `content` (`TEXT`, NOT NULL, check `length(btrim(content)) > 0`)
+- `answer_status` (`VARCHAR(32)`, nullable, check `IN ('answered', 'insufficient_evidence', 'no_relevant_documents')`)
+- `citations_json` (`JSONB`, NOT NULL, validated source metadata only)
+- `model_name` (`VARCHAR(255)`, nullable)
+- `created_at` (`TIMESTAMPTZ`, NOT NULL)
+- Constraints & Indexes: composite FK `fk_messages_conv_org_owner` referencing `conversations(id, organization_id, owner_id)` (`ON DELETE CASCADE`), `ix_messages_conversation_created`, `ix_messages_org_owner`
+
 ---
 
 ## Relationships & Delete Safety
@@ -112,6 +135,7 @@ Stores cleaned text chunks, page metadata, and 384-dimensional `pgvector` embedd
 Alembic revisions:
 - `c5767214031a` (`create phase 3 auth and organization tables`)
 - `cdb9e6056b37` (`create phase 4 documents and document_chunks tables`) — ensures `CREATE EXTENSION IF NOT EXISTS vector` and creates `documents` and `document_chunks` (`vector(384)`).
+- `1fd83c59518e` (`create phase 5 conversations and messages tables`) — creates `conversations` and `messages` (`JSONB` citations, composite `(conversation_id, organization_id, owner_id)` FK cascade).
 
 ```powershell
 cd backend

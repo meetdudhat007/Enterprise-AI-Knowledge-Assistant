@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "enterprise-ai-knowledge-assistant-backend"
 version = "0.1.0"
-description = "Backend API for Enterprise AI Knowledge Assistant (Phase 4 Document Ingestion Foundation)"
+description = "Backend API for Enterprise AI Knowledge Assistant (Phase 5 Semantic Retrieval & RAG)"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115.0,<1.0.0",
@@ -18,6 +18,7 @@ dependencies = [
     "alembic>=1.14.0,<2.0.0",
     "argon2-cffi>=23.1.0,<26.0.0",
     "python-multipart>=0.0.12,<1.0.0",
+    "httpx>=0.27.0,<1.0.0",
     "pgvector>=0.3.6,<0.5.0",
     "pymupdf>=1.24.0,<2.0.0",
     "numpy>=2.0,<2.3",
@@ -29,7 +30,6 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=8.3.0,<9.0.0",
-    "httpx>=0.27.0,<1.0.0",
 ]
 
 [tool.setuptools.packages.find]

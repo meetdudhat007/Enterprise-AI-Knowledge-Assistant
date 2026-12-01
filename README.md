@@ -10,24 +10,35 @@ This project allows employees to belong to one or more organizations, upload pri
 
 ## Current Development Phase
 
-**Phase 4: Document Management, Ingestion, Chunking, Embeddings & Vector Storage (Verified)**
+- **Phase 1 — System Architecture Design**: Complete
+- **Phase 2 — Development Environment Setup**: Complete
+- **Phase 3 — Backend Foundation, Auth, Sessions & RBAC**: Complete
+- **Phase 4 — Document Management, Ingestion, Chunking, Embeddings & Vector Storage**: Complete
+- **Phase 5 — Semantic Retrieval, RAG, LLM Integration, Grounded Answers & Conversations**: Complete
+- **Phase 6 — Frontend Authentication, Organization & AI Chat UI**: Pending
 
 Implemented in the repository:
 - **Phase 2 Foundation**: Modular monolith layout, Docker Compose PostgreSQL 16 + `pgvector` (`0.8.7`), FastAPI health endpoints, and React + TypeScript + Vite dashboard.
 - **Phase 3 Identity & RBAC**: Alembic migrations, Argon2id password hashing, opaque database-backed `HttpOnly` cookie sessions, `X-CSRF-Token` protection, multi-organization memberships, RBAC (`organization_admin`, `member`), and single-use invitations.
 - **Phase 4 Document Ingestion**:
   - Private-by-default PDF (`.pdf`) and UTF-8 TXT (`.txt`) upload with multi-layer validation (extension, MIME, `%PDF-` signature, 20 MB bounded read, PyMuPDF/UTF-8 parsing, encrypted/scanned PDF rejection).
-  - Storage abstraction (`FileStorageService` / `LocalFileStorageService`) saving files privately outside `frontend/` with independent UUID keys and path-traversal protection.
+  - Storage abstraction (`FileStorageService` / `LocalFileStorageService`) with reversible staged deletion and path-traversal protection.
   - PyMuPDF page-preserving extraction, non-destructive text cleaning, paragraph-aware overlapping chunking (`1000` chars, `150` overlap), local CPU embeddings via `sentence-transformers/all-MiniLM-L6-v2` (`384` dimensions), and `pgvector` storage in `document_chunks`.
-  - Owner-only REST endpoints (`/api/documents*`) for upload, listing, status, download, retry, and consistent deletion, plus a minimal React document management panel when an active session is present.
+  - Owner-only REST endpoints (`/api/documents*`) plus a minimal React document management panel when an active session is present.
+- **Phase 5 Semantic Retrieval, RAG & Conversations**:
+  - Owner- and organization-scoped `pgvector` cosine similarity search enforcing SQL-level access boundaries and `completed` status before chunks leave PostgreSQL.
+  - Configurable evidence selection (empirical initial `RETRIEVAL_MIN_SIMILARITY=0.25`, deduplication, per-document diversity cap, non-truncating character budget).
+  - Vendor-decoupled `LLMProvider` abstraction (`OpenAICompatibleLLMProvider` via `httpx` JSON mode + deterministic `MockLLMProvider` for automated tests and local non-production dev).
+  - Prompt-injection boundary delimiters (`<UNTRUSTED_DOCUMENT_EVIDENCE_LIST>`, `<USER_QUESTION>`), strict backend citation validation (`S1..Sk` mapped only to retrieved DB metadata), and honest abstention states (`no_relevant_documents`, `insufficient_evidence`).
+  - Private owner-only `conversations` and `messages` persistence and `/api/conversations*` REST endpoints.
 
-> **Note:** OCR, RAG retrieval, LLM question answering, citations, and AI chat history are **not yet implemented** and belong to Phase 5+.
+> **Note:** OCR for scanned PDFs and the full frontend AI chat UI are **not yet implemented** (planned for Phase 6 / future work).
 
 ---
 
 ## Technology Stack
 
-- **Backend**: Python 3.12, FastAPI, Uvicorn, Pydantic v2 & Pydantic Settings, SQLAlchemy 2.0.x, Psycopg 3, Alembic, Argon2id (`argon2-cffi`), `email-validator`, `python-multipart`, PyMuPDF (`pymupdf`), `pgvector`, `sentence-transformers` (`all-MiniLM-L6-v2`), Pytest, HTTPX
+- **Backend**: Python 3.12, FastAPI, Uvicorn, Pydantic v2 & Pydantic Settings, SQLAlchemy 2.0.x, Psycopg 3, Alembic, Argon2id (`argon2-cffi`), `email-validator`, `python-multipart`, `httpx`, PyMuPDF (`pymupdf`), `pgvector`, `sentence-transformers` (`all-MiniLM-L6-v2`), Pytest
 - **Frontend**: React 18, TypeScript, Vite, Vitest
 - **Database & Infrastructure**: PostgreSQL 16, `pgvector` (`0.8.7`), Docker Desktop, Docker Compose v2, WSL2, Git, GitHub
 
@@ -161,13 +172,14 @@ Copy `.env.example` to `.env` in the repository root and set a local development
 Copy-Item .env.example .env
 ```
 
-Key Phase 4 environment variables:
+Key Phase 4 & 5 environment variables:
 - `DOCUMENT_STORAGE_ROOT=./storage/documents` (private directory outside `frontend/`, gitignored)
-- `MAX_UPLOAD_SIZE_MB=20`, `MAX_PDF_PAGES=500`
-- `CHUNK_SIZE=1000`, `CHUNK_OVERLAP=150`
+- `MAX_UPLOAD_SIZE_MB=20`, `MAX_PDF_PAGES=500`, `CHUNK_SIZE=1000`, `CHUNK_OVERLAP=150`
 - `EMBEDDING_PROVIDER=sentence_transformers`, `EMBEDDING_MODEL=sentence-transformers/all-MiniLM-L6-v2`, `EMBEDDING_DIMENSION=384`, `EMBEDDING_DEVICE=cpu`
+- Retrieval & RAG bounds: `RETRIEVAL_TOP_K=12`, `RETRIEVAL_MIN_SIMILARITY=0.25`, `RETRIEVAL_MAX_CONTEXT_CHUNKS=6`, `RETRIEVAL_MAX_CHUNKS_PER_DOCUMENT=3`, `RAG_MAX_CONTEXT_CHARS=6000`, `RAG_MAX_QUESTION_CHARS=2000`, `RAG_MAX_HISTORY_MESSAGES=10`, `RAG_MAX_HISTORY_CHARS=4000`
+- LLM Provider: `LLM_PROVIDER=openai_compatible` (`mock` allowed only outside `APP_ENV=production`), `LLM_API_KEY=<secret-not-in-git>`, `LLM_BASE_URL=https://api.openai.com/v1`, `LLM_MODEL=gpt-4o-mini`, `LLM_TIMEOUT_SECONDS=30.0`, `LLM_MAX_OUTPUT_TOKENS=800`, `LLM_TEMPERATURE=0.0`
 
-> **Security note:** Never commit `.env`, stored user documents, model caches, real credentials, session tokens, or invitation tokens.
+> **Security note:** Never commit `.env`, LLM API keys, stored user documents, model caches, real credentials, session tokens, or invitation tokens.
 
 ---
 
@@ -238,8 +250,8 @@ cd backend
 
 ## Current Limitations & Upcoming Phases
 
-- **Not yet implemented**: OCR for scanned PDFs, semantic vector retrieval, RAG prompt assembly, LLM integration, citations/page-reference answers, AI chat history, email invitation delivery, and full frontend auth/chat UI.
-- **Known MVP limitations**: Local filesystem storage is single-node only; in-process `BackgroundTasks` jobs are not durable across process restarts (failed/interrupted jobs can be retried via `/api/documents/{id}/retry`).
-- **Upcoming phases**:
-  1. **Phase 5**: Semantic retrieval (`pgvector` cosine search filtered strictly by `(organization_id, owner_id)`), RAG pipeline, citations, and private conversation history.
-  2. **Phase 6**: Full React authentication, organization management, and AI chat UI.
+- **Not yet implemented**: Full React AI chat & authentication UI (Phase 6), OCR for scanned PDFs, cross-encoder reranking, document/conversation sharing, and email invitation delivery.
+- **LLM Provider Note**: Runtime RAG generation supports OpenAI-compatible HTTP JSON-mode APIs via `LLM_API_KEY`/`LLM_BASE_URL`/`LLM_MODEL`; automated tests verify the provider contract via `MockLLMProvider` and `httpx.MockTransport` without calling a live paid LLM API.
+- **Known MVP limitations**: Local filesystem storage is single-node only; in-process `BackgroundTasks` jobs are not durable across restarts; `RETRIEVAL_MIN_SIMILARITY=0.25` is an initial configurable default rather than a universal cutoff.
+- **Upcoming phase**:
+  - **Phase 6**: Full React authentication, organization management, and AI chat UI connected to `/api/conversations*`.

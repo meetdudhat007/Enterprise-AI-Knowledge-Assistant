@@ -46,4 +46,31 @@ Implemented in `backend/app/services/chunking_service.py`:
 - **Provider Abstraction**: `EmbeddingService` in `backend/app/services/embedding_service.py`.
 - **Model**: `sentence-transformers/all-MiniLM-L6-v2` (`EMBEDDING_DIMENSION=384`, `EMBEDDING_DEVICE=cpu`, `EMBEDDING_BATCH_SIZE=32`).
 - **Loading & Validation**: Loaded lazily once per process (thread-safe singleton), normalizes embeddings (`normalize_embeddings=True`), and rejects wrong dimensions, empty chunks, `NaN`, or `Inf` values.
-- **Storage**: Stored directly in PostgreSQL `document_chunks.embedding` as `pgvector` `vector(384)`. Sequential scan is used for the Phase 4 MVP; vector indexes and semantic retrieval/RAG/LLM answering belong to **Phase 5**.
+- **Storage**: Stored directly in PostgreSQL `document_chunks.embedding` as `pgvector` `vector(384)`.
+
+---
+
+## 6. Semantic Retrieval & Context Selection (Phase 5)
+
+Implemented in `backend/app/services/retrieval_service.py` and `backend/app/services/context_selection_service.py`:
+
+```text
+Question -> Validation -> Query Embedding (384-d)
+  -> PostgreSQL pgvector cosine_distance (filtered by org_id, owner_id, status='completed')
+  -> Similarity Threshold (>= RETRIEVAL_MIN_SIMILARITY) -> Deterministic Ranking
+  -> Deduplication (exact & Jaccard >= RAG_DUPLICATE_SIMILARITY_THRESHOLD)
+  -> Per-Doc Cap (<= RETRIEVAL_MAX_CHUNKS_PER_DOCUMENT) & Char Budget (<= RAG_MAX_CONTEXT_CHARS)
+  -> Structured SelectedEvidence [S1..Sk]
+```
+
+- **Authorization Before LLM**: SQL `JOIN` + `WHERE` filters enforce `organization_id`, `owner_id`, and `processing_status = 'completed'` inside PostgreSQL before any chunk reaches Python or an LLM.
+- **Similarity Threshold Note**: `RETRIEVAL_MIN_SIMILARITY=0.25` (from `1.0 - cosine_distance` on normalized `all-MiniLM-L6-v2` vectors) is an empirical starting default, not a universal cutoff, and can be tuned via environment configuration without changing code.
+- **Limitation (Reranking)**: Uses pgvector cosine ranking plus deterministic deduplication and diversity capping without a separate cross-encoder reranker model.
+
+---
+
+## 7. Prompt Safety, LLM Abstraction, Citations & Abstention (Phase 5)
+
+- **LLM Provider Layer** (`backend/app/services/llm_provider.py`): Abstract `LLMProvider` with HTTP JSON-mode `OpenAICompatibleLLMProvider` (via `httpx`) and deterministic `MockLLMProvider` (restricted from `APP_ENV=production`). Maps timeouts (`504`), auth errors (`502`), rate limits (`503`), missing config (`503`), and malformed structured JSON (`502`) cleanly without leaking credentials.
+- **Prompt Injection Defense** (`backend/app/services/prompt_builder_service.py`): System instructions strictly command JSON output (`answer`, `cited_source_ids`, `insufficient_evidence`), treat `<UNTRUSTED_DOCUMENT_EVIDENCE_LIST>` strictly as passive untrusted data, escape tag lookalikes inside evidence/history, and bound prior owner-only conversation turns (`RAG_MAX_HISTORY_MESSAGES`, `RAG_MAX_HISTORY_CHARS`).
+- **Citation Validation & Abstention** (`backend/app/services/citation_service.py`): Backend assigns temporary `S1..Sk` IDs, maps LLM-cited IDs back to verified DB chunk/document metadata (preserving real PDF `page_number`/`page_end` and `null` for TXT), strips unknown `[S...]` references, and safely abstains (`no_relevant_documents` or `insufficient_evidence`) whenever no valid citations back the answer.

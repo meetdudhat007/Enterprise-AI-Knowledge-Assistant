@@ -66,3 +66,59 @@ All document endpoints require an authenticated session, an active user account,
 | `GET` | `/api/documents/{document_id}/download` | Session + Membership | Owner-only streaming download of original file with safe `Content-Disposition` (`200`). |
 | `POST` | `/api/documents/{document_id}/retry` | Session + Membership + CSRF | Owner-only retry for `failed` documents (`200`). Rejects `completed` (`400`) and `processing` (`409`). |
 | `DELETE` | `/api/documents/{document_id}` | Session + Membership + CSRF | Owner-only deletion removing document, chunks, `pgvector` embeddings, and physical stored file (`200`). |
+
+---
+
+## Conversations & Grounded RAG Q&A Endpoints (`/api/conversations`, Phase 5)
+
+All conversation endpoints require a valid session cookie, active user, and active membership in `active_organization_id`. **Conversations and messages are strictly private to their owner**—even `organization_admin` users receive `404` when attempting to read, message, or delete another employee's conversation.
+
+| Method | Path | Auth / CSRF | Description |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/conversations` | Session + Membership + CSRF | Creates a new private conversation with optional `title` (`201`). |
+| `GET` | `/api/conversations` | Session + Membership | Paginated (`limit`, `offset`) list of own conversations in the active organization (`200`). |
+| `GET` | `/api/conversations/{conversation_id}` | Session + Membership | Owner-only retrieval of conversation metadata and chronological messages (`200`). |
+| `DELETE` | `/api/conversations/{conversation_id}` | Session + Membership + CSRF | Owner-only deletion cascading all private messages (`200`). |
+| `POST` | `/api/conversations/{conversation_id}/messages` | Session + Membership + CSRF | Validates `question`, embeds via `all-MiniLM-L6-v2`, retrieves owner-scoped completed chunks from `pgvector`, selects bounded evidence, generates/validates grounded answer + citations (or honest abstention), and atomically persists both messages (`201`). |
+
+### Ask Question Request (`POST /api/conversations/{conversation_id}/messages`)
+
+```json
+{
+  "question": "What encryption standard and rotation schedule apply?"
+}
+```
+
+### Ask Question Response (`201 Created`)
+
+```json
+{
+  "conversation": { "id": "...", "title": "...", "organization_id": "...", "owner_id": "..." },
+  "user_message": { "id": "...", "role": "user", "content": "..." },
+  "assistant_message": {
+    "id": "...",
+    "role": "assistant",
+    "content": "Documents require AES-256 at rest [S1].",
+    "answer_status": "answered",
+    "citations": [
+      {
+        "citation_id": "S1",
+        "document_id": "...",
+        "document_name": "security_handbook.pdf",
+        "chunk_id": "...",
+        "page_number": 2,
+        "page_end": 2,
+        "excerpt": "...",
+        "similarity_score": 0.8921
+      }
+    ],
+    "model_name": "gpt-4o-mini"
+  },
+  "citations": [...],
+  "answer_status": "answered",
+  "abstained": false
+}
+```
+
+- **`answer_status` states**: `"answered"` (citations validated), `"insufficient_evidence"` (evidence found but insufficient or citations failed validation), `"no_relevant_documents"` (no authorized completed chunks met `RETRIEVAL_MIN_SIMILARITY`).
+- **Common error responses**: `400` (blank/overlong question), `401` (unauthenticated), `403` (missing/invalid CSRF or inactive membership), `404` (missing or unowned conversation), `422` (invalid UUID/payload), `502` (provider auth/HTTP/malformed output), `503` (missing provider config / rate limit / embedding unavailable), `504` (provider timeout). Provider failures never fabricate answers or persist broken assistant turns.
