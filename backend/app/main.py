@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.auth import router as auth_router
+from app.api.documents import router as documents_router
 from app.api.health import router as health_router
 from app.api.organizations import router as organizations_router
 from app.core.config import get_settings
@@ -53,6 +54,7 @@ def create_application() -> FastAPI:
     application.include_router(health_router, prefix="/api")
     application.include_router(auth_router, prefix="/api")
     application.include_router(organizations_router, prefix="/api")
+    application.include_router(documents_router, prefix="/api")
 
     return application
 

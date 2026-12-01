@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { DocumentManager } from "../components/DocumentManager";
 import { StatusCard } from "../components/StatusCard";
 import { getApiHealth, getDatabaseHealth } from "../services/api";
 import type { ConnectionState, SystemStatus } from "../types/health";
@@ -77,7 +78,7 @@ export function HomePage() {
           <p className="eyebrow">Development Environment</p>
           <h1>Enterprise AI Knowledge Assistant</h1>
           <p className="subtitle">
-            Phase 2 infrastructure &amp; connectivity verification
+            Phase 4 infrastructure, authentication &amp; document ingestion
           </p>
         </header>
 
@@ -116,6 +117,8 @@ export function HomePage() {
           </button>
         </div>
       </section>
+
+      <DocumentManager />
     </main>
   );
 }

@@ -63,7 +63,8 @@ def db_session(test_engine) -> Generator[Session, None, None]:
     with test_engine.begin() as conn:
         conn.execute(
             text(
-                "TRUNCATE TABLE organization_invitations, user_sessions, "
+                "TRUNCATE TABLE document_chunks, documents, "
+                "organization_invitations, user_sessions, "
                 "memberships, users, organizations RESTART IDENTITY CASCADE"
             )
         )
@@ -76,11 +77,18 @@ def db_session(test_engine) -> Generator[Session, None, None]:
 
 
 @pytest.fixture()
-def client(db_session: Session) -> Generator[TestClient, None, None]:
-    """FastAPI TestClient backed by the isolated test database session."""
+def client(test_engine, db_session: Session) -> Generator[TestClient, None, None]:
+    """FastAPI TestClient using isolated per-request sessions against the test DB."""
+    TestingSessionLocal = sessionmaker(
+        autocommit=False, autoflush=False, bind=test_engine, future=True
+    )
 
     def _override_get_db() -> Generator[Session, None, None]:
-        yield db_session
+        req_session = TestingSessionLocal()
+        try:
+            yield req_session
+        finally:
+            req_session.close()
 
     app.dependency_overrides[get_db] = _override_get_db
     with TestClient(app) as test_client:

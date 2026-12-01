@@ -30,7 +30,15 @@
 - Invitations are single-use (`accepted_at`), time-limited (`48` hours default), and revocable (`revoked_at`).
 - Existing users must authenticate with the matching normalized email before accepting an invitation.
 
-## 6. Current Limitations (Planned for Later Phases)
+## 6. Private-by-Default Document Security (Phase 4)
+- **Strict Owner & Organization Scoping**: Every query in `document_service.py` filters by `(Document.id, Document.organization_id, Document.owner_id)`. Organization administrators receive **no** implicit access to employee documents; cross-user and cross-organization lookups return `404 Not Found`.
+- **Database Consistency Guard**: `document_chunks` carries a composite foreign key `(document_id, organization_id, owner_id)` referencing `documents(id, organization_id, owner_id)` so chunk ownership can never diverge from the parent document.
+- **Upload Validation**: Enforces allowed extensions (`.pdf`, `.txt`), matching `Content-Type`, bounded streaming size limit (`20 MB` default), `%PDF-` signature + PyMuPDF parse + encrypted-PDF rejection, and strict UTF-8 decoding (no NUL bytes).
+- **Private Storage Isolation**: Stored outside `frontend/` under `DOCUMENT_STORAGE_ROOT` using independent UUID-based keys (`<org_id>/<owner_id>/<doc_id>.<ext>`), path-traversal guards, sanitized display filenames, and no static file route exposure. Local filesystem storage is for development/single-node MVP; multi-node production deployments should swap `FileStorageService` for object storage (e.g., S3/GCS).
+- **Consistent Deletion & Retries**: `DELETE` acquires `FOR UPDATE`, rejects in-flight `processing` documents (`409`), and rolls back DB deletion if physical file removal fails so no silent partial states occur.
+
+## 7. Current Limitations (Planned for Later Phases)
 - No email delivery provider is configured; administrators share generated invitation tokens manually in this MVP.
-- Document ownership, RBAC for document/chunk access, and private chat history tables belong to Phases 4–5.
+- OCR for scanned image-only PDFs is not implemented.
+- Semantic retrieval, RAG answering, citations, and private chat history belong to Phase 5.
 - Rate limiting / account lockout and production HTTPS reverse proxy configuration are deferred to later hardening/deployment phases.

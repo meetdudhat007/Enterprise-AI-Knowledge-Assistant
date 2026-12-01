@@ -50,3 +50,19 @@ All endpoints below derive the organization strictly from the verified `active_o
 | `POST` | `/api/organizations/current/invitations` | `organization_admin` | Yes | Creates a 48-hour invitation and returns `invitation_token` once (`201`). |
 | `GET` | `/api/organizations/current/invitations` | `organization_admin` | No | Paginated list of organization invitations (never returns `invitation_token_hash`) (`200`). |
 | `DELETE` | `/api/organizations/current/invitations/{invitation_id}` | `organization_admin` | Yes | Revokes a pending invitation in the active organization (`200`). |
+
+---
+
+## Document Management Endpoints (`/api/documents`, Phase 4)
+
+All document endpoints require an authenticated session, an active user account, and an active membership in the session's verified `active_organization_id`. **Access is strictly owner-only**: organization administrators cannot view, download, retry, or delete another employee's private documents (`404` returned for unauthorized UUIDs).
+
+| Method | Path | Auth / CSRF | Description |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/documents` | Session + Membership + CSRF | `multipart/form-data` upload of `.pdf` or `.txt` (max 20 MB default). Returns `201` and starts background ingestion, or `200` (`is_duplicate: true`) if the same owner already uploaded the identical hash in the same organization. |
+| `GET` | `/api/documents` | Session + Membership | Paginated (`limit`, `offset`, optional `processing_status`) list of the owner's documents in the active organization (`200`). |
+| `GET` | `/api/documents/{document_id}` | Session + Membership | Owner-only document metadata and processing status (`200`; never exposes `storage_key` or embeddings). |
+| `GET` | `/api/documents/{document_id}/status` | Session + Membership | Owner-only lightweight processing state and safe error summary (`200`). |
+| `GET` | `/api/documents/{document_id}/download` | Session + Membership | Owner-only streaming download of original file with safe `Content-Disposition` (`200`). |
+| `POST` | `/api/documents/{document_id}/retry` | Session + Membership + CSRF | Owner-only retry for `failed` documents (`200`). Rejects `completed` (`400`) and `processing` (`409`). |
+| `DELETE` | `/api/documents/{document_id}` | Session + Membership + CSRF | Owner-only deletion removing document, chunks, `pgvector` embeddings, and physical stored file (`200`). |

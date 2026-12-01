@@ -29,6 +29,9 @@ frontend/.vite/
 # Logs
 *.log
 
+# Local private document storage
+storage/
+
 # OS / Editor
 .DS_Store
 Thumbs.db

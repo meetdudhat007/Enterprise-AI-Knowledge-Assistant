@@ -62,6 +62,42 @@ Stores single-use, expiring organization invitations (only the SHA-256 hash of t
 
 ---
 
+### 6. `documents` (Phase 4)
+Stores private document metadata, SHA-256 content hashes, storage keys, and ingestion status.
+- `id` (`UUID`, PK)
+- `organization_id` (`UUID`, FK -> `organizations.id`, `ON DELETE RESTRICT`, NOT NULL)
+- `owner_id` (`UUID`, FK -> `users.id`, `ON DELETE RESTRICT`, NOT NULL)
+- `original_filename` (`VARCHAR(255)`, NOT NULL, sanitized display name)
+- `storage_key` (`VARCHAR(512)`, NOT NULL, UNIQUE, independent UUID-based key)
+- `file_extension` (`VARCHAR(16)`, NOT NULL, check `IN ('pdf', 'txt')`)
+- `mime_type` (`VARCHAR(128)`, NOT NULL)
+- `file_size_bytes` (`BIGINT`, NOT NULL, check `> 0`)
+- `file_hash` (`VARCHAR(64)`, NOT NULL — SHA-256 hex digest)
+- `processing_status` (`VARCHAR(32)`, NOT NULL, check `IN ('uploaded', 'processing', 'completed', 'failed')`)
+- `processing_error_code` (`VARCHAR(64)`, nullable)
+- `processing_error_message` (`VARCHAR(500)`, nullable)
+- `page_count` (`INTEGER`, nullable), `chunk_count` (`INTEGER`, NOT NULL, default `0`)
+- `embedding_model` (`VARCHAR(255)`, nullable)
+- `created_at`, `updated_at`, `processing_started_at`, `processing_completed_at` (`TIMESTAMPTZ`)
+- Constraints & Indexes: `uq_documents_org_owner_hash` on `(organization_id, owner_id, file_hash)`, `uq_documents_id_org_owner` on `(id, organization_id, owner_id)`, `ix_documents_org_owner_created`, `ix_documents_org_owner_status`, `ix_documents_file_hash`
+
+### 7. `document_chunks` (Phase 4)
+Stores cleaned text chunks, page metadata, and 384-dimensional `pgvector` embeddings.
+- `id` (`UUID`, PK)
+- `document_id` (`UUID`, FK -> `documents.id`, `ON DELETE CASCADE`, NOT NULL)
+- `organization_id` (`UUID`, FK -> `organizations.id`, `ON DELETE RESTRICT`, NOT NULL)
+- `owner_id` (`UUID`, FK -> `users.id`, `ON DELETE RESTRICT`, NOT NULL)
+- `chunk_index` (`INTEGER`, NOT NULL, check `>= 0`)
+- `content` (`TEXT`, NOT NULL, check `length(btrim(content)) > 0`)
+- `page_start`, `page_end` (`INTEGER`, nullable; valid range check when present)
+- `character_count` (`INTEGER`, NOT NULL, check `> 0`)
+- `embedding` (`vector(384)`, NOT NULL)
+- `embedding_model` (`VARCHAR(255)`, NOT NULL)
+- `created_at` (`TIMESTAMPTZ`, NOT NULL)
+- Constraints & Indexes: composite FK `fk_document_chunks_doc_org_owner` referencing `documents(id, organization_id, owner_id)` (`ON DELETE CASCADE`) guaranteeing chunk ownership cannot diverge from parent document, `uq_document_chunks_doc_index` on `(document_id, chunk_index)`, `ix_document_chunks_document_id`, `ix_document_chunks_org_owner`
+
+---
+
 ## Relationships & Delete Safety
 
 - `Organization` has many `Membership`s and `OrganizationInvitation`s.
@@ -73,7 +109,9 @@ Stores single-use, expiring organization invitations (only the SHA-256 hash of t
 
 ## Migrations
 
-Alembic revision `c5767214031a` (`create phase 3 auth and organization tables`) creates all five tables without altering `pgvector`.
+Alembic revisions:
+- `c5767214031a` (`create phase 3 auth and organization tables`)
+- `cdb9e6056b37` (`create phase 4 documents and document_chunks tables`) — ensures `CREATE EXTENSION IF NOT EXISTS vector` and creates `documents` and `document_chunks` (`vector(384)`).
 
 ```powershell
 cd backend
