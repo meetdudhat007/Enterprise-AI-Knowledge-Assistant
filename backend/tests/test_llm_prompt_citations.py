@@ -85,6 +85,13 @@ def test_llm_configuration_guards_and_production_mock_restriction() -> None:
             model="gpt-4o-mini",
         )
 
+    with pytest.raises(LLMConfigurationError, match="HTTPS"):
+        OpenAICompatibleLLMProvider(
+            api_key="sk-real-looking-test-token",
+            base_url="http://api.example.test/v1",
+            model="gpt-4o-mini",
+        )
+
     with pytest.raises(ValidationError, match="production"):
         Settings(
             _env_file=None,
@@ -92,6 +99,57 @@ def test_llm_configuration_guards_and_production_mock_restriction() -> None:
             postgres_password="test-password",
             llm_provider="mock",
         )
+
+    # Production + remote HTTP endpoint rejected; production + HTTPS accepted
+    with pytest.raises(ValidationError, match="HTTPS"):
+        Settings(
+            _env_file=None,
+            app_env="production",
+            postgres_password="test-password",
+            llm_base_url="http://llm.remote-example.com/v1",
+        )
+    prod_https = Settings(
+        _env_file=None,
+        app_env="production",
+        postgres_password="test-password",
+        llm_base_url="https://llm.remote-example.com/v1",
+    )
+    assert prod_https.llm_base_url == "https://llm.remote-example.com/v1"
+
+    # Development supports loopback HTTP (localhost, 127.0.0.1, ::1) and HTTPS
+    for local_url in (
+        "http://localhost:11434/v1",
+        "http://127.0.0.1:8080/v1",
+        "http://[::1]:11434/v1",
+        "https://api.openai.com/v1",
+    ):
+        dev_cfg = _base_settings(
+            app_env="development",
+            llm_provider="openai_compatible",
+            llm_api_key="sk-fake-dev-key",
+            llm_base_url=local_url,
+        )
+        provider = get_llm_provider(dev_cfg)
+        assert isinstance(provider, OpenAICompatibleLLMProvider)
+
+    # Malformed URLs, embedded credentials, non-loopback IPs, and invalid schemes rejected
+    for bad_url in (
+        "",
+        "not-a-url",
+        "https://",
+        "ftp://api.example.com/v1",
+        "http://192.168.1.50:8080/v1",
+        "https://user:secret@api.example.com/v1",
+        "https://api.example.com:badport/v1",
+    ):
+        with pytest.raises(ValidationError):
+            _base_settings(llm_base_url=bad_url)
+        with pytest.raises(LLMConfigurationError):
+            OpenAICompatibleLLMProvider(
+                api_key="sk-fake-dev-key",
+                base_url=bad_url,
+                model="gpt-4o-mini",
+            )
 
     cfg = _base_settings(llm_provider="openai_compatible", llm_api_key=None)
     with pytest.raises(LLMConfigurationError):

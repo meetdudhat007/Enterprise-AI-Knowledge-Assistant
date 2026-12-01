@@ -1,8 +1,10 @@
 """Application settings loaded from environment variables."""
 
+import ipaddress
 from functools import lru_cache
 from pathlib import Path
 from typing import List, Literal
+from urllib.parse import urlparse
 
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -11,6 +13,51 @@ from sqlalchemy.engine import URL
 # Resolve repository root regardless of current working directory
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _ROOT_ENV_FILE = _REPO_ROOT / ".env"
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def is_loopback_host(hostname: str | None) -> bool:
+    """Return True only for explicitly recognized loopback hostnames or IP addresses."""
+    if not hostname:
+        return False
+    normalized = hostname.strip().lower().rstrip(".")
+    if normalized in _LOOPBACK_HOSTS:
+        return True
+    try:
+        return ipaddress.ip_address(normalized).is_loopback
+    except ValueError:
+        return False
+
+
+def validate_llm_base_url(base_url: str) -> str:
+    """Validate LLM endpoint URL: require HTTPS remotely and permit HTTP only on loopback."""
+    cleaned_url = (base_url or "").strip().rstrip("/")
+    if not cleaned_url:
+        raise ValueError("LLM_BASE_URL must not be empty.")
+
+    parsed = urlparse(cleaned_url)
+    scheme = parsed.scheme.lower()
+    if scheme not in {"http", "https"} or not parsed.netloc:
+        raise ValueError(
+            "LLM base URL must be a valid https:// endpoint (or http:// on loopback)."
+        )
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("LLM base URL must not embed credentials.")
+    try:
+        _ = parsed.port
+    except ValueError as exc:
+        raise ValueError("LLM base URL contains an invalid port.") from exc
+
+    hostname = parsed.hostname
+    if not hostname:
+        raise ValueError("LLM base URL must include a valid host.")
+    if parsed.query or parsed.fragment:
+        raise ValueError("LLM base URL must not contain query parameters or fragments.")
+    if scheme == "http" and not is_loopback_host(hostname):
+        raise ValueError(
+            "Plain HTTP is permitted only for loopback LLM endpoints; remote endpoints must use HTTPS."
+        )
+    return cleaned_url
 
 
 class Settings(BaseSettings):
@@ -120,8 +167,7 @@ class Settings(BaseSettings):
             )
         if not self.llm_model.strip():
             raise ValueError("LLM_MODEL must not be empty.")
-        if not self.llm_base_url.strip():
-            raise ValueError("LLM_BASE_URL must not be empty.")
+        self.llm_base_url = validate_llm_base_url(self.llm_base_url)
         if (
             self.llm_provider == "mock"
             and self.app_env.strip().lower() == "production"

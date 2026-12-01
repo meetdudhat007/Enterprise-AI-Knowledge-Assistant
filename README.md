@@ -52,12 +52,14 @@ Enterprise-AI-Knowledge-Assistant/
 │   ├── alembic/
 │   │   ├── versions/
 │   │   │   ├── c5767214031a_create_phase_3_auth_and_organization_.py
-│   │   │   └── cdb9e6056b37_create_phase_4_documents_and_document_.py
+│   │   │   ├── cdb9e6056b37_create_phase_4_documents_and_document_.py
+│   │   │   └── 1fd83c59518e_create_phase_5_conversations_and_.py
 │   │   ├── env.py
 │   │   └── script.py.mako
 │   ├── app/
 │   │   ├── api/
 │   │   │   ├── auth.py
+│   │   │   ├── conversations.py
 │   │   │   ├── documents.py
 │   │   │   ├── health.py
 │   │   │   └── organizations.py
@@ -72,15 +74,18 @@ Enterprise-AI-Knowledge-Assistant/
 │   │   │   ├── auth.py
 │   │   │   └── permissions.py
 │   │   ├── models/
+│   │   │   ├── conversation.py
 │   │   │   ├── document.py
 │   │   │   ├── document_chunk.py
 │   │   │   ├── membership.py
+│   │   │   ├── message.py
 │   │   │   ├── organization.py
 │   │   │   ├── organization_invitation.py
 │   │   │   ├── user.py
 │   │   │   └── user_session.py
 │   │   ├── schemas/
 │   │   │   ├── auth.py
+│   │   │   ├── conversation.py
 │   │   │   ├── document.py
 │   │   │   ├── invitation.py
 │   │   │   ├── membership.py
@@ -89,12 +94,19 @@ Enterprise-AI-Knowledge-Assistant/
 │   │   ├── services/
 │   │   │   ├── auth_service.py
 │   │   │   ├── chunking_service.py
+│   │   │   ├── citation_service.py
+│   │   │   ├── context_selection_service.py
+│   │   │   ├── conversation_service.py
 │   │   │   ├── document_processing_service.py
 │   │   │   ├── document_service.py
 │   │   │   ├── embedding_service.py
 │   │   │   ├── file_validation_service.py
 │   │   │   ├── invitation_service.py
+│   │   │   ├── llm_provider.py
 │   │   │   ├── organization_service.py
+│   │   │   ├── prompt_builder_service.py
+│   │   │   ├── rag_service.py
+│   │   │   ├── retrieval_service.py
 │   │   │   ├── storage_service.py
 │   │   │   ├── text_cleaning_service.py
 │   │   │   └── text_extraction_service.py
@@ -112,8 +124,11 @@ Enterprise-AI-Knowledge-Assistant/
 │   │   ├── test_extraction_cleaning_chunking.py
 │   │   ├── test_health.py
 │   │   ├── test_invitations.py
+│   │   ├── test_llm_prompt_citations.py
 │   │   ├── test_models.py
+│   │   ├── test_rag_conversations_api.py
 │   │   ├── test_rbac_and_isolation.py
+│   │   ├── test_retrieval_and_context_selection.py
 │   │   └── test_security.py
 │   ├── alembic.ini
 │   └── pyproject.toml

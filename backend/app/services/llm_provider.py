@@ -7,12 +7,11 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
-from urllib.parse import urlparse
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from app.core.config import Settings
+from app.core.config import Settings, validate_llm_base_url
 
 logger = logging.getLogger(__name__)
 
@@ -192,12 +191,10 @@ class OpenAICompatibleLLMProvider(LLMProvider):
                 "LLM provider API key is missing or uses a placeholder value."
             )
 
-        cleaned_url = (base_url or "").strip().rstrip("/")
-        parsed_url = urlparse(cleaned_url)
-        if parsed_url.scheme not in {"http", "https"} or not parsed_url.netloc:
-            raise LLMConfigurationError(
-                "LLM base URL must be a valid http:// or https:// endpoint."
-            )
+        try:
+            cleaned_url = validate_llm_base_url(base_url)
+        except ValueError as exc:
+            raise LLMConfigurationError(str(exc)) from exc
 
         cleaned_model = (model or "").strip()
         if not cleaned_model:
