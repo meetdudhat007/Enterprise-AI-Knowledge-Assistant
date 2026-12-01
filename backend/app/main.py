@@ -6,7 +6,9 @@ from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.api.auth import router as auth_router
 from app.api.health import router as health_router
+from app.api.organizations import router as organizations_router
 from app.core.config import get_settings
 
 settings = get_settings()
@@ -22,16 +24,20 @@ def create_application() -> FastAPI:
     """Construct and configure the FastAPI application instance."""
     application = FastAPI(
         title=settings.app_name,
-        version="0.1.0",
-        description="Modular monolith backend for Enterprise AI Knowledge Assistant.",
+        version="0.2.0",
+        description=(
+            "Modular monolith backend for Enterprise AI Knowledge Assistant. "
+            "Authenticated endpoints use HttpOnly opaque session cookies paired with "
+            "an X-CSRF-Token header matching the CSRF cookie for state-changing requests."
+        ),
     )
 
     application.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
         allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Accept", "Content-Type", "X-CSRF-Token"],
     )
 
     @application.exception_handler(Exception)
@@ -45,9 +51,10 @@ def create_application() -> FastAPI:
         )
 
     application.include_router(health_router, prefix="/api")
+    application.include_router(auth_router, prefix="/api")
+    application.include_router(organizations_router, prefix="/api")
 
     return application
 
 
 app = create_application()
-

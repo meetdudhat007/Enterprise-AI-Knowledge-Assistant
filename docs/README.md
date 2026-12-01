@@ -1,20 +1,16 @@
 # Architecture & Development Documentation
 
-This directory holds architecture decision records, design notes, and phase documentation for **Enterprise AI Knowledge Assistant**.
+This directory holds architecture, database, API, and security documentation for **Enterprise AI Knowledge Assistant**.
+
+## Documents
+
+- [03-Database-Design.md](./03-Database-Design.md) — Phase 3 relational schema, constraints, indexes, relationships, and Alembic migrations.
+- [04-API-Documentation.md](./04-API-Documentation.md) — Implemented REST endpoints, cookie authentication, CSRF headers, and status codes.
+- [06-Security-Design.md](./06-Security-Design.md) — Argon2id password hashing, opaque sessions, CSRF protection, multi-tenant isolation, and RBAC.
 
 ## Current Phase
 
-- **Phase 2: Development Environment Setup**
-  - Modular monolith repository structure (`backend/`, `frontend/`, `infrastructure/`).
-  - Containerized PostgreSQL 16 with `pgvector` extension enabled.
-  - FastAPI backend skeleton with Pydantic settings, SQLAlchemy engine/session setup, Alembic migration scaffolding, and health endpoints.
-  - React + TypeScript + Vite frontend skeleton with backend/database connectivity status display.
-
-## Planned Modules (Subsequent Phases)
-
-1. Database schema & Alembic migrations (organizations, users, documents, chunks, conversations, messages).
-2. Authentication & organization-level RBAC / isolation.
-3. Document ingestion pipeline (PDF/TXT extraction, chunking, embeddings).
-4. Retrieval-Augmented Generation (RAG) & citation engine.
-5. Chat UI & conversation history.
-
+- **Phase 3: Backend Foundation, Authentication and Authorization**
+  - Relational identity & multi-tenancy tables (`organizations`, `users`, `memberships`, `user_sessions`, `organization_invitations`) managed via Alembic.
+  - Database-backed opaque cookie sessions with CSRF double-submit + server-hash validation.
+  - Organization-scoped RBAC (`organization_admin`, `member`) and single-use invitation workflow.
