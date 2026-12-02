@@ -29,7 +29,11 @@ import type {
   UserSummary,
 } from "../types/auth";
 
-export type AuthStatus = "loading" | "authenticated" | "unauthenticated";
+export type AuthStatus =
+  | "loading"
+  | "authenticated"
+  | "unauthenticated"
+  | "error";
 
 interface AuthContextValue {
   status: AuthStatus;
@@ -39,6 +43,8 @@ interface AuthContextValue {
   currentMembership: MembershipSummary | null;
   isAdmin: boolean;
   sessionExpired: boolean;
+  bootstrapError: string | null;
+  retryingSession: boolean;
   clearSessionExpired: () => void;
   refreshSession: () => Promise<AuthMeResponse | null>;
   login: (payload: LoginPayload) => Promise<AuthMeResponse>;
@@ -57,23 +63,40 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>("loading");
   const [me, setMe] = useState<AuthMeResponse | null>(null);
   const [sessionExpired, setSessionExpired] = useState(false);
+  const [bootstrapError, setBootstrapError] = useState<string | null>(null);
+  const [retryingSession, setRetryingSession] = useState(false);
 
   const refreshSession = useCallback(async (): Promise<AuthMeResponse | null> => {
+    setRetryingSession(true);
+    setBootstrapError(null);
     try {
       const response = await getCurrentSession(false);
       setMe(response);
       setStatus("authenticated");
       setSessionExpired(false);
+      setBootstrapError(null);
       return response;
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
         setMe(null);
         setStatus("unauthenticated");
+        setBootstrapError(null);
         return null;
       }
+      const message =
+        error instanceof ApiError && error.isNetworkError
+          ? error.message
+          : error instanceof ApiError && error.status >= 500
+            ? "The server encountered an error while verifying your session. Please retry."
+            : error instanceof Error && error.message
+              ? error.message
+              : "Unable to verify your workspace session right now.";
       setMe(null);
-      setStatus("unauthenticated");
+      setStatus("error");
+      setBootstrapError(message);
       return null;
+    } finally {
+      setRetryingSession(false);
     }
   }, []);
 
@@ -89,6 +112,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }
         return null;
       });
+      setBootstrapError(null);
       setStatus("unauthenticated");
     });
   }, []);
@@ -98,6 +122,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setMe(response);
     setStatus("authenticated");
     setSessionExpired(false);
+    setBootstrapError(null);
     return response;
   }, []);
 
@@ -106,6 +131,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setMe(response);
     setStatus("authenticated");
     setSessionExpired(false);
+    setBootstrapError(null);
     return response;
   }, []);
 
@@ -121,6 +147,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setMe(null);
       setStatus("unauthenticated");
       setSessionExpired(false);
+      setBootstrapError(null);
     }
   }, []);
 
@@ -140,6 +167,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setMe(null);
       setStatus("unauthenticated");
       setSessionExpired(false);
+      setBootstrapError(null);
       return res.message;
     },
     []
@@ -151,6 +179,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setMe(response);
       setStatus("authenticated");
       setSessionExpired(false);
+      setBootstrapError(null);
       return response;
     },
     []
@@ -178,6 +207,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       currentMembership,
       isAdmin: currentMembership?.role === "organization_admin",
       sessionExpired,
+      bootstrapError,
+      retryingSession,
       clearSessionExpired,
       refreshSession,
       login,
@@ -192,6 +223,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       me,
       currentMembership,
       sessionExpired,
+      bootstrapError,
+      retryingSession,
       clearSessionExpired,
       refreshSession,
       login,

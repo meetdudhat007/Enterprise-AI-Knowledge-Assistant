@@ -195,4 +195,113 @@ describe("Authentication and route protection", () => {
       ).toBeInTheDocument();
     });
   });
+
+  it("keeps authenticated user on protected route on successful session bootstrap", async () => {
+    const me = buildMeResponse("member");
+    installFetchRouter((url) => {
+      if (url === "/api/auth/me") return jsonResponse(me);
+      if (url.startsWith("/api/documents")) {
+        return jsonResponse({ items: [], total: 0, limit: 50, offset: 0 });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    window.history.replaceState(null, "", "/documents");
+    render(<App />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "My Documents" })
+      ).toBeInTheDocument();
+    });
+    expect(window.location.pathname).toBe("/documents");
+  });
+
+  it("shows retry screen without redirecting to login on network failure and recovers on retry", async () => {
+    const me = buildMeResponse("member");
+    let meAttempts = 0;
+
+    installFetchRouter((url) => {
+      if (url === "/api/auth/me") {
+        meAttempts += 1;
+        if (meAttempts === 1) {
+          return Promise.reject(new TypeError("Failed to fetch"));
+        }
+        return jsonResponse(me);
+      }
+      if (url.startsWith("/api/documents")) {
+        return jsonResponse({ items: [], total: 0, limit: 50, offset: 0 });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    window.history.replaceState(null, "", "/documents");
+    render(<App />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: /unable to verify session/i })
+      ).toBeInTheDocument();
+    });
+    expect(window.location.pathname).toBe("/documents");
+    expect(
+      screen.getByText(/unable to reach the server/i)
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: /sign in to your workspace/i })
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /retry connection/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "My Documents" })
+      ).toBeInTheDocument();
+    });
+    expect(meAttempts).toBe(2);
+    expect(window.location.pathname).toBe("/documents");
+  });
+
+  it("shows retry screen without redirecting to login on HTTP 500 during bootstrap and recovers on retry", async () => {
+    const me = buildMeResponse("organization_admin");
+    let failServer = true;
+
+    installFetchRouter((url) => {
+      if (url === "/api/auth/me") {
+        if (failServer) {
+          return jsonResponse({ detail: "Internal server error" }, 500);
+        }
+        return jsonResponse(me);
+      }
+      if (url.startsWith("/api/documents")) {
+        return jsonResponse({ items: [], total: 0, limit: 50, offset: 0 });
+      }
+      if (url.startsWith("/api/conversations")) {
+        return jsonResponse({ items: [], total: 0, limit: 20, offset: 0 });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    window.history.replaceState(null, "", "/");
+    render(<App />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: /unable to verify session/i })
+      ).toBeInTheDocument();
+    });
+    expect(window.location.pathname).toBe("/");
+    expect(
+      screen.getByText(/server encountered an error while verifying your session/i)
+    ).toBeInTheDocument();
+
+    failServer = false;
+    fireEvent.click(screen.getByRole("button", { name: /retry connection/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: /welcome back, alex/i })
+      ).toBeInTheDocument();
+    });
+  });
 });

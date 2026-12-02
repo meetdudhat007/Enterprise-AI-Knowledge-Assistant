@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { AppShell } from "./components/layout/AppShell";
+import { Banner } from "./components/ui/Banner";
 import { Icon } from "./components/ui/Icon";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { RouterProvider, useRouter } from "./hooks/useRouter";
@@ -23,6 +24,53 @@ function LoadingScreen() {
         </div>
         <p className="loading-text">Verifying your workspace session...</p>
       </div>
+    </main>
+  );
+}
+
+function SessionBootstrapErrorScreen({
+  message,
+  retrying,
+  onRetry,
+}: {
+  message: string;
+  retrying: boolean;
+  onRetry: () => void;
+}) {
+  return (
+    <main className="auth-shell">
+      <section className="auth-card" aria-labelledby="bootstrap-error-heading">
+        <div className="auth-brand">
+          <div className="brand-mark" aria-hidden="true">
+            <Icon name="shield" size={20} />
+          </div>
+          <div>
+            <p className="auth-eyebrow">Enterprise AI Knowledge Assistant</p>
+            <h1 id="bootstrap-error-heading" className="auth-title">
+              Unable to verify session
+            </h1>
+          </div>
+        </div>
+
+        <p className="auth-subtitle">
+          We could not confirm your workspace session with the backend service.
+          Your page location has been preserved.
+        </p>
+
+        <Banner tone="error">{message}</Banner>
+
+        <div className="auth-actions-row">
+          <button
+            type="button"
+            className="btn btn-primary btn-full"
+            disabled={retrying}
+            onClick={onRetry}
+          >
+            <Icon name="refresh" size={16} />
+            <span>{retrying ? "Retrying..." : "Retry connection"}</span>
+          </button>
+        </div>
+      </section>
     </main>
   );
 }
@@ -59,7 +107,14 @@ function ProtectedRedirect({ to }: { to: string }) {
 }
 
 export function AppRoutes() {
-  const { status, activeOrganization, sessionExpired } = useAuth();
+  const {
+    status,
+    activeOrganization,
+    sessionExpired,
+    bootstrapError,
+    retryingSession,
+    refreshSession,
+  } = useAuth();
   const { pathname, search } = useRouter();
 
   if (pathname === "/accept-invitation") {
@@ -83,6 +138,19 @@ export function AppRoutes() {
 
   if (status === "loading") {
     return <LoadingScreen />;
+  }
+
+  if (status === "error") {
+    return (
+      <SessionBootstrapErrorScreen
+        message={
+          bootstrapError ??
+          "Unable to verify your workspace session right now."
+        }
+        retrying={retryingSession}
+        onRetry={() => void refreshSession()}
+      />
+    );
   }
 
   if (status === "unauthenticated") {
