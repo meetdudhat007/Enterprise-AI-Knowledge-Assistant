@@ -304,4 +304,38 @@ describe("Authentication and route protection", () => {
       ).toBeInTheDocument();
     });
   });
+
+  it("shows retry screen on HTTP 503 during /accept-invitation bootstrap and recovers on retry", async () => {
+    const me = buildMeResponse("member");
+    let unavailable = true;
+
+    installFetchRouter((url) => {
+      if (url === "/api/auth/me") {
+        return unavailable
+          ? jsonResponse({ detail: "Service temporarily unavailable" }, 503)
+          : jsonResponse(me);
+      }
+      return jsonResponse({}, 404);
+    });
+
+    window.history.replaceState(null, "", "/accept-invitation?token=tok123");
+    render(<App />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: /unable to verify session/i })
+      ).toBeInTheDocument();
+    });
+    expect(window.location.pathname).toBe("/accept-invitation");
+
+    unavailable = false;
+    fireEvent.click(screen.getByRole("button", { name: /retry connection/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: /join an organization workspace/i })
+      ).toBeInTheDocument();
+    });
+    expect(screen.getByText(/signed in as alex@acme\.example/i)).toBeInTheDocument();
+  });
 });

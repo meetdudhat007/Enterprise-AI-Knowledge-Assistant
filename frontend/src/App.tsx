@@ -119,6 +119,18 @@ export function AppRoutes() {
 
   if (pathname === "/accept-invitation") {
     if (status === "loading") return <LoadingScreen />;
+    if (status === "error") {
+      return (
+        <SessionBootstrapErrorScreen
+          message={
+            bootstrapError ??
+            "Unable to verify your workspace session right now."
+          }
+          retrying={retryingSession}
+          onRetry={() => void refreshSession()}
+        />
+      );
+    }
     return <AcceptInvitationPage />;
   }
 
