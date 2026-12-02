@@ -134,7 +134,10 @@ Enterprise-AI-Knowledge-Assistant/
 │   │   ├── test_rbac_and_isolation.py
 │   │   ├── test_retrieval_and_context_selection.py
 │   │   └── test_security.py
+│   ├── .dockerignore
 │   ├── alembic.ini
+│   ├── docker-entrypoint.sh
+│   ├── Dockerfile
 │   └── pyproject.toml
 ├── docs/
 │   ├── 03-Database-Design.md
@@ -196,9 +199,12 @@ Enterprise-AI-Knowledge-Assistant/
 │   │   ├── index.css
 │   │   ├── main.tsx
 │   │   └── vite-env.d.ts
+│   ├── .dockerignore
 │   ├── .env.example
+│   ├── Dockerfile
 │   ├── eslint.config.js
 │   ├── index.html
+│   ├── nginx.conf
 │   ├── package.json
 │   ├── tsconfig.json
 │   └── vite.config.ts
@@ -241,33 +247,72 @@ Key Phase 4 & 5 environment variables:
 
 ---
 
-## 2. Start PostgreSQL (`pgvector`) & Run Migrations
+## 2. Run the Full Stack with Docker Desktop (Recommended)
+
+Docker Compose starts all three services cleanly on an isolated bridge network:
+1. **`postgres` (`eaka-postgres`)** — PostgreSQL 16 + `pgvector` (`127.0.0.1:5432`)
+2. **`backend` (`eaka-backend`)** — Python 3.12 + FastAPI + CPU PyTorch + PyMuPDF (`127.0.0.1:8000`), automatically running `alembic upgrade head` in a single pre-server entrypoint step before Uvicorn accepts traffic
+3. **`frontend` (`eaka-frontend`)** — Multi-stage React 18 / Vite production build served by Nginx (`127.0.0.1:5173`), proxying `/api/*` internally to `http://backend:8000` so browser code never uses internal Docker hostnames
+
+### Start, Stop, Restart, Logs & Rebuild
 
 ```powershell
+# Start / build the complete stack and wait for health checks
+docker compose up -d --build
+
+# Inspect container status and health
+docker compose ps
+
+# Follow logs across all services (or one service: backend, frontend, postgres)
+docker compose logs -f
+docker compose logs -f backend
+
+# Restart services cleanly
+docker compose restart
+
+# Rebuild images after code or dependency changes
+docker compose build --no-cache
 docker compose up -d
-cd backend
-.\.venv\Scripts\python.exe -m alembic upgrade head
-.\.venv\Scripts\python.exe -m alembic current
+
+# Stop containers while preserving all databases, documents, and model caches
+docker compose down
 ```
 
-> **WARNING:** Never run `docker compose down -v` unless you intentionally want to **permanently delete all local database data** in the `eaka_postgres_data` volume.
+- **Web Application**: `http://localhost:5173`
+- **FastAPI OpenAPI / Swagger UI**: `http://127.0.0.1:8000/docs`
+- **Backend Health Check**: `http://127.0.0.1:8000/api/health`
+- **Database Health Check**: `http://127.0.0.1:8000/api/health/database`
+
+### Persistent Docker Volumes
+
+| Volume Name | Container Path | Purpose |
+| :--- | :--- | :--- |
+| `eaka_postgres_data` | `/var/lib/postgresql/data` | PostgreSQL tables, users, sessions, chunks, `pgvector` embeddings, conversations |
+| `eaka_document_storage` | `/data/documents` | Uploaded private PDF and TXT files |
+| `eaka_model_cache` | `/data/hf_cache` | Cached `sentence-transformers/all-MiniLM-L6-v2` weights (avoids re-downloading on restart) |
+
+> **WARNING:** Never run `docker compose down -v` unless you intentionally want to **permanently delete all PostgreSQL data, uploaded documents, and cached embedding models**.
+
+### Docker Troubleshooting
+
+- **Backend fails to connect to PostgreSQL inside Docker**: `docker-compose.yml` overrides `POSTGRES_HOST=postgres` and clears `DATABASE_URL=""` for the `backend` container so it connects via the Docker service hostname `postgres:5432` regardless of `127.0.0.1` values in `.env`.
+- **`.env` missing password**: Ensure `POSTGRES_PASSWORD` is set in root `.env` (`Copy-Item .env.example .env`).
+- **Nginx upload size (`413`)**: `frontend/nginx.conf` sets `client_max_body_size 25m` to support the backend's 20 MB upload limit.
 
 ---
 
-## 3. Start the Backend (FastAPI)
+## 3. Start Local Development Without Docker App Containers (Optional)
+
+If you prefer running only PostgreSQL in Docker and running FastAPI/Vite natively on the host:
 
 ```powershell
+docker compose up -d postgres
 cd backend
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cpu
-.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
-$env:HF_HUB_DISABLE_XET = "1"
+.\.venv\Scripts\python.exe -m alembic upgrade head
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-- OpenAPI / Swagger UI: `http://127.0.0.1:8000/docs`
-- Health Check: `http://127.0.0.1:8000/api/health`
-- Database Health Check: `http://127.0.0.1:8000/api/health/database`
+> **Windows host note:** If Windows Application Control blocks native `.pyd` extensions inside OneDrive-synced `.venv` folders (`_mupdf.pyd`), use the Docker Compose `backend` container above, which runs cleanly on Linux Python 3.12.
 
 ---
 
@@ -297,8 +342,15 @@ npm.cmd run build
 
 Integration tests run against an isolated PostgreSQL `_test` database (never the development database) and require explicit opt-in via `TEST_DATABASE_ALLOW_TRUNCATE=true`.
 
+Run the complete backend suite inside the Linux `backend` container (recommended on Windows hosts):
+
 ```powershell
-docker compose exec -T postgres psql -U eaka_user -d enterprise_ai_knowledge -c "CREATE DATABASE enterprise_ai_knowledge_test;"
+docker compose exec -T -e APP_ENV=development -e TEST_DATABASE_ALLOW_TRUNCATE=true backend sh -c 'export TEST_DATABASE_URL="postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/enterprise_ai_knowledge_test"; python -m pytest -v'
+```
+
+Or run directly from `backend/` on the host:
+
+```powershell
 $env:TEST_DATABASE_URL = "postgresql+psycopg://eaka_user:eaka_local_dev_password@127.0.0.1:5432/enterprise_ai_knowledge_test"
 $env:TEST_DATABASE_ALLOW_TRUNCATE = "true"
 $env:HF_HUB_DISABLE_XET = "1"
