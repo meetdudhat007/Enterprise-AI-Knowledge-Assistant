@@ -15,7 +15,7 @@ This project allows employees to belong to one or more organizations, upload pri
 - **Phase 3 — Backend Foundation, Auth, Sessions & RBAC**: Complete
 - **Phase 4 — Document Management, Ingestion, Chunking, Embeddings & Vector Storage**: Complete
 - **Phase 5 — Semantic Retrieval, RAG, LLM Integration, Grounded Answers & Conversations**: Complete
-- **Phase 6 — Frontend Authentication, Organization & AI Chat UI**: Pending
+- **Phase 6 — Frontend Application, Authentication, Dashboard & AI Chat**: Complete
 
 Implemented in the repository:
 - **Phase 2 Foundation**: Modular monolith layout, Docker Compose PostgreSQL 16 + `pgvector` (`0.8.7`), FastAPI health endpoints, and React + TypeScript + Vite dashboard.
@@ -31,15 +31,19 @@ Implemented in the repository:
   - Vendor-decoupled `LLMProvider` abstraction (`OpenAICompatibleLLMProvider` via `httpx` JSON mode + deterministic `MockLLMProvider` for automated tests and local non-production dev).
   - Prompt-injection boundary delimiters (`<UNTRUSTED_DOCUMENT_EVIDENCE_LIST>`, `<USER_QUESTION>`), strict backend citation validation (`S1..Sk` mapped only to retrieved DB metadata), and honest abstention states (`no_relevant_documents`, `insufficient_evidence`).
   - Private owner-only `conversations` and `messages` persistence and `/api/conversations*` REST endpoints.
+- **Phase 6 Enterprise Frontend**:
+  - React 18 + TypeScript + Vite application styled in the approved **Warm Modern Software (Slate Blue & Soft Gray)** design system with self-hosted `@fontsource/inter`.
+  - Protected routing, cookie-session bootstrap (`/api/auth/me`), `X-CSRF-Token` submission, session-expiration recovery, registration, login, and single-use invitation acceptance.
+  - Workspace Dashboard (real document/conversation counts and quick question entry), Documents manager (drag-and-drop upload with `XHR` progress, status polling, retry, details drawer, delete confirmation), AI Chat workspace (conversation list, verified source citations drawer, honest abstention states), Organization/RBAC & invitations, Settings/Change Password, and Help pages.
 
-> **Note:** OCR for scanned PDFs and the full frontend AI chat UI are **not yet implemented** (planned for Phase 6 / future work).
+> **Note:** OCR for scanned PDFs and token-level streaming responses are **not yet implemented**.
 
 ---
 
 ## Technology Stack
 
 - **Backend**: Python 3.12, FastAPI, Uvicorn, Pydantic v2 & Pydantic Settings, SQLAlchemy 2.0.x, Psycopg 3, Alembic, Argon2id (`argon2-cffi`), `email-validator`, `python-multipart`, `httpx`, PyMuPDF (`pymupdf`), `pgvector`, `sentence-transformers` (`all-MiniLM-L6-v2`), Pytest
-- **Frontend**: React 18, TypeScript, Vite, Vitest
+- **Frontend**: React 18, TypeScript, Vite 6, `@fontsource/inter`, Vitest, Testing Library (`jsdom`), ESLint 9
 - **Database & Infrastructure**: PostgreSQL 16, `pgvector` (`0.8.7`), Docker Desktop, Docker Compose v2, WSL2, Git, GitHub
 
 ---
@@ -138,23 +142,62 @@ Enterprise-AI-Knowledge-Assistant/
 │   ├── 05-AI-ML-Architecture.md
 │   ├── 06-Security-Design.md
 │   ├── 07-Testing-Strategy.md
+│   ├── 08-Frontend-Architecture.md
 │   └── README.md
 ├── frontend/
 │   ├── public/
 │   ├── src/
+│   │   ├── __tests__/
+│   │   │   ├── auth.test.tsx
+│   │   │   ├── chat.test.tsx
+│   │   │   ├── dashboard.test.tsx
+│   │   │   ├── documents.test.tsx
+│   │   │   └── organization.test.tsx
 │   │   ├── components/
-│   │   │   ├── DocumentManager.tsx
-│   │   │   └── StatusCard.tsx
-│   │   ├── pages/HomePage.tsx
+│   │   │   ├── chat/
+│   │   │   │   ├── CitationDrawer.tsx
+│   │   │   │   └── MessageBubble.tsx
+│   │   │   ├── layout/
+│   │   │   │   └── AppShell.tsx
+│   │   │   └── ui/
+│   │   │       ├── Badge.tsx
+│   │   │       ├── Banner.tsx
+│   │   │       ├── ConfirmDialog.tsx
+│   │   │       ├── EmptyState.tsx
+│   │   │       └── Icon.tsx
+│   │   ├── context/
+│   │   │   └── AuthContext.tsx
+│   │   ├── hooks/
+│   │   │   └── useRouter.tsx
+│   │   ├── pages/
+│   │   │   ├── AcceptInvitationPage.tsx
+│   │   │   ├── ChatPage.tsx
+│   │   │   ├── DashboardPage.tsx
+│   │   │   ├── DocumentsPage.tsx
+│   │   │   ├── HelpPage.tsx
+│   │   │   ├── LoginPage.tsx
+│   │   │   ├── OrganizationPage.tsx
+│   │   │   ├── RegisterPage.tsx
+│   │   │   ├── SettingsPage.tsx
+│   │   │   └── UnauthorizedPage.tsx
 │   │   ├── services/api.ts
+│   │   ├── styles/tokens.css
+│   │   ├── test/
+│   │   │   ├── mockApi.ts
+│   │   │   └── setup.ts
 │   │   ├── types/
+│   │   │   ├── auth.ts
+│   │   │   ├── conversation.ts
 │   │   │   ├── document.ts
-│   │   │   └── health.ts
+│   │   │   ├── health.ts
+│   │   │   └── organization.ts
+│   │   ├── utils/format.ts
 │   │   ├── App.tsx
 │   │   ├── index.css
 │   │   ├── main.tsx
 │   │   └── vite-env.d.ts
 │   ├── .env.example
+│   ├── eslint.config.js
 │   ├── index.html
 │   ├── package.json
 │   ├── tsconfig.json
@@ -236,15 +279,17 @@ npm.cmd install
 npm.cmd run dev
 ```
 
-Type-check and build for production:
+Type-check, lint, test, and build for production:
 
 ```powershell
 cd frontend
 npm.cmd run typecheck
+npm.cmd run lint
+npm.cmd run test
 npm.cmd run build
 ```
 
-> **Note:** The Phase 4 document panel activates automatically when a Phase 3 cookie session is active; full frontend login/register UI is planned for Phase 6.
+> **Note:** Leave `VITE_API_BASE_URL` blank to use Vite's `/api` proxy (`http://127.0.0.1:8000`) during local development, or set `VITE_API_BASE_URL=http://localhost:8000` with matching `CORS_ORIGINS`. Never place secrets in `VITE_*` variables.
 
 ---
 
@@ -275,10 +320,9 @@ Run fast tests without the `@pytest.mark.integration` RAG model test:
 
 ---
 
-## Current Limitations & Upcoming Phases
+## Current Limitations
 
-- **Not yet implemented**: Full React AI chat & authentication UI (Phase 6), OCR for scanned PDFs, cross-encoder reranking, document/conversation sharing, and email invitation delivery.
-- **LLM Provider Note**: Runtime RAG generation supports OpenAI-compatible HTTP JSON-mode APIs via `LLM_API_KEY`/`LLM_BASE_URL`/`LLM_MODEL`; automated tests verify the provider contract via `MockLLMProvider` and `httpx.MockTransport` without calling a live paid LLM API.
+- **Not yet implemented**: OCR for scanned PDFs, cross-encoder reranking, token-level LLM streaming, document/conversation sharing, authenticated profile-edit or new-organization creation endpoints, and email invitation delivery.
+- **LLM Provider Note**: Runtime RAG generation supports OpenAI-compatible HTTP JSON-mode APIs (`https://` remotely, `http://` loopback only) via `LLM_API_KEY`/`LLM_BASE_URL`/`LLM_MODEL`; automated backend tests verify the provider contract via `MockLLMProvider` and `httpx.MockTransport` without calling a live paid LLM API.
 - **Known MVP limitations**: Local filesystem storage is single-node only; in-process `BackgroundTasks` jobs are not durable across restarts; `RETRIEVAL_MIN_SIMILARITY=0.25` is an initial configurable default rather than a universal cutoff.
-- **Upcoming phase**:
-  - **Phase 6**: Full React authentication, organization management, and AI chat UI connected to `/api/conversations*`.
+- **Reference docs**: See [docs/08-Frontend-Architecture.md](./docs/08-Frontend-Architecture.md) for frontend routes, design tokens, and API client details.

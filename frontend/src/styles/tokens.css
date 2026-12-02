@@ -1,0 +1,44 @@
+/* Approved Warm Modern Software Design System Tokens — Slate Blue & Soft Gray */
+
+:root {
+  --bg-canvas: #f3f4f2;
+  --bg-surface: #ffffff;
+  --bg-secondary: #e8ebed;
+  --bg-hover: #eef1f3;
+  --border-subtle: #d4d9dc;
+  --border-strong: #bcc4c9;
+
+  --text-primary: #252b30;
+  --text-secondary: #52616d;
+  --text-muted: #6c7983;
+
+  --accent-primary: #526d82;
+  --accent-primary-hover: #42596b;
+  --accent-tint: rgba(82, 109, 130, 0.1);
+  --accent-tint-strong: rgba(82, 109, 130, 0.16);
+  --focus-ring: rgba(82, 109, 130, 0.35);
+
+  --status-success: #276749;
+  --status-success-bg: #eaf4ee;
+  --status-success-border: #b8dac5;
+
+  --status-error: #b54747;
+  --status-error-bg: #fbeeee;
+  --status-error-border: #e7bdbd;
+
+  --status-warning: #a47737;
+  --status-warning-bg: #faf4e8;
+  --status-warning-border: #e5d2ad;
+
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+
+  --shadow-xs: 0 1px 2px rgba(37, 43, 48, 0.05);
+  --shadow-sm: 0 2px 6px rgba(37, 43, 48, 0.06);
+
+  --sidebar-width: 248px;
+  --header-height: 60px;
+}

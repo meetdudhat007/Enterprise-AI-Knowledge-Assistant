@@ -38,15 +38,14 @@ export interface DocumentUploadResponse {
   message: string;
 }
 
-export interface AuthMeResponse {
-  user: {
-    id: string;
-    email: string;
-    full_name: string;
-    is_active: boolean;
-  };
-  active_organization: {
-    id: string;
-    name: string;
-  } | null;
+export interface DocumentStatusResponse {
+  id: string;
+  processing_status: DocumentProcessingStatus;
+  processing_error_code: string | null;
+  processing_error_message: string | null;
+  page_count: number | null;
+  chunk_count: number;
+  embedding_model: string | null;
+  processing_started_at: string | null;
+  processing_completed_at: string | null;
 }
